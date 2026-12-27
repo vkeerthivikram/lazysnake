@@ -102,10 +102,17 @@ class Terminal:
 
 
 async def measure(
-    repo: Path, command: list[str], reps: int, navigation: bool = False, long_diff: bool = False
+    repo: Path,
+    command: list[str],
+    reps: int,
+    navigation: bool = False,
+    long_diff: bool = False,
+    *,
+    commits: int = 500,
+    extra_files: int = 0,
 ) -> dict[str, list[float]]:
     git = Git(repo, timeout=10)
-    original = await prepare(git, 500)
+    original = await prepare(git, commits, extra_files=extra_files)
     if long_diff:
         (repo / "sample.txt").write_text("Edited\n" + "added row\n" * 80 + original, newline="\n")
     modified = (repo / "sample.txt").read_text()
@@ -114,8 +121,10 @@ async def measure(
     index = repo / ".git/index"
     if before not in index.read_bytes() or after in index.read_bytes():
         raise RuntimeError("Unexpected fixture index")
-    if (await git.run("rev-list", "--count", "HEAD")).strip() != "500":
+    if (await git.run("rev-list", "--count", "HEAD")).strip() != str(commits):
         raise RuntimeError("Unexpected fixture history")
+    if (await git.run("ls-files", "-z")).count("\0") != extra_files + 2:
+        raise RuntimeError("Unexpected fixture file count")
     samples: dict[str, list[float]] = {"startup": [], "stage": [], "unstage": []}
     samples.update({"stage-status": [], "unstage-status": []})
     if navigation:
@@ -210,6 +219,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lazygit", default="lazygit", help="LazyGit binary (default PATH)")
     parser.add_argument("--zipapp", type=Path, help="also measure the standalone LazySnake archive")
+    parser.add_argument("--commits", type=int, default=500, help="linear history size")
+    parser.add_argument("--extra-files", type=int, default=0, help="additional clean tracked files")
     parser.add_argument("--runs", type=int, default=6, help="sessions per app")
     parser.add_argument("--reps", type=int, default=3, help="action pairs per session")
     parser.add_argument("--navigation", action="store_true", help="measure j/k through diff output")
@@ -219,6 +230,9 @@ def main() -> None:
         parser.error("this benchmark needs a POSIX pseudo-terminal")
     if not (1 <= args.runs <= 100 and 1 <= args.reps <= 100):
         parser.error("--runs and --reps must each be between 1 and 100")
+    if not (1 <= args.commits <= 100000 and 0 <= args.extra_files <= 20000):
+        parser.error("choose 1-100000 commits and 0-20000 additional files")
+    print(f"125x42, {args.commits} commits, {args.extra_files + 2} tracked files")
     lazygit = shutil.which(args.lazygit)
     if not lazygit:
         parser.error("LazyGit executable not found. Supply --lazygit PATH")
@@ -242,7 +256,15 @@ def main() -> None:
                     os.environ, environment(home, navigation=args.navigation), clear=True
                 ):
                     samples = asyncio.run(
-                        measure(repo, commands[name], args.reps, args.navigation, args.long_diff)
+                        measure(
+                            repo,
+                            commands[name],
+                            args.reps,
+                            args.navigation,
+                            args.long_diff,
+                            commits=args.commits,
+                            extra_files=args.extra_files,
+                        )
                     )
             print(f"Run {run + 1} {name} (ms)", flush=True)
             for action, times in samples.items():

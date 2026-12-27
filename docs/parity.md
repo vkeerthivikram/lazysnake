@@ -432,7 +432,10 @@ with the same Git executable.
   default uses separate 500-commit repositories in 125×42 terminals. Each
   client gets six startups and 18 stage/unstage pairs in alternating session
   order. Startup ends when the changed line reaches the terminal. Each Space
-  timing ends at the index change. File content checks run outside the timer.
+  press measures time to index publication and time to the first matching
+  staging label in terminal output. The latter can precede a complete redraw.
+  File content checks run outside the timer. Use `--commits` and
+  `--extra-files` to change the history and tracked file counts.
   Add `--navigation` to compare j/k through the changed text of each new
   preview. Both clients start on the first file in a flat two-file list.
   Use `--navigation --long-diff` to alternate between a one-line change and

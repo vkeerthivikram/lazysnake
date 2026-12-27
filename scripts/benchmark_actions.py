@@ -24,7 +24,7 @@ from lazysnake.git.runner import Git
 from lazysnake.ui.app import LazysnakeApp
 
 
-async def prepare(git: Git, commits: int) -> str:
+async def prepare(git: Git, commits: int, *, extra_files: int = 0) -> str:
     """Create linear history without spawning a separate process per commit."""
     await git.run("init", "-b", "main")
     await git.run("config", "user.name", "Benchmark")
@@ -38,6 +38,12 @@ async def prepare(git: Git, commits: int) -> str:
         for i in range(commits)
     )
     history = history.rstrip("\n") + f"\nM 100644 inline sample.txt\ndata <<END\n{original}END\n\n"
+    if extra_files:
+        extras = "".join(
+            f"M 100644 inline fixture/{i // 100:03}/{i:05}.txt\ndata <<END\nFile {i}\nEND\n"
+            for i in range(extra_files)
+        )
+        history = history.removesuffix("\n") + extras + "\n"
     await git.run("fast-import", "--quiet", input=history)
     await git.run("read-tree", "--reset", "-u", "HEAD")
     (git.repo_root / "sample.txt").write_text(original.replace("Line 1250", "Edited"), newline="\n")

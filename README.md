@@ -416,8 +416,10 @@ For a side-by-side test on POSIX, install LazyGit locally and run
 `uv run --locked python scripts/compare_lazygit.py`. Use `--lazygit PATH`
 to pick a binary or add `--zipapp dist/lazysnake.pyz` to include the archive.
 Each client gets its own disposable copy of the same 500-commit fixture.
-The timer stops at the first changed line printed on startup and at the
-index change for each Space press. The script checks file contents separately.
+Set `--commits` and `--extra-files` to test deeper history or a larger index.
+Startup ends at the first changed line printed. Each Space press has two
+endpoints, the index change and output of the new staging status label.
+The script checks file contents separately.
 Add `--navigation` to time `j` and `k` until the new diff reaches the terminal.
 Use `--long-diff` with either benchmark to exercise an 81-line insertion.
 
