@@ -26,8 +26,8 @@ def identity(text: str) -> tuple[str, str]:
     return match[1].strip(), match[2]
 
 
-async def _without_patch(git: Git, target: str, patch: SelectedPatch) -> str:
-    """Remove the exact file delta from the selected tree, never the live index."""
+async def patched_tree(git: Git, target: str, patch: SelectedPatch, *, reverse: bool) -> str:
+    """Apply the exact file delta from the selected tree, never the live index."""
     try:
         with tempfile.TemporaryDirectory(prefix="lazysnake-discard-") as folder:
             env = {"GIT_INDEX_FILE": str(Path(folder) / "index")}
@@ -35,7 +35,7 @@ async def _without_patch(git: Git, target: str, patch: SelectedPatch) -> str:
             await git.run(
                 "apply",
                 "--cached",
-                "--reverse",
+                *(("--reverse",) if reverse else ()),
                 "--whitespace=nowarn",
                 input=patch.text,
                 env_extra=env,
@@ -113,7 +113,7 @@ class Replacement:
         await self.plan.check(git)
         target = self.plan.target.sha
         tree = (
-            await _without_patch(git, target, self.patch)
+            await patched_tree(git, target, self.patch, reverse=True)
             if self.patch
             else (await git.run("rev-parse", f"{target}^{{tree}}")).strip()
         )

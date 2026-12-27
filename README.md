@@ -235,6 +235,16 @@ to clean working files, `r` to reverse it, `y` to copy or `x` to reset.
 The index stays unchanged. Only complete text diffs up to 4,000 rows can be
 selected and the combined patch is limited to 512 KiB and 5,000 lines.
 
+For a patch from one non-merge commit on the current branch, use `i` to
+move the selection into the index or `d` to delete it and replay later
+commits. To split it into a new commit, use `b` for before or `n` for after.
+To move it into an existing commit, select the destination in Commits
+before opening `Ctrl+X`, then press `m`. These actions rewrite history.
+Review the branch, source and destination before confirming. Start with
+clean tracked files. The range must be linear and at most 100 commits.
+A move can fail if later edits overlap the selection. Deletion may stop
+for conflicts. Rewritten signatures change and empty commits can remain.
+
 ### List ranges
 
 In Branches, Tags, Stash, Commits, remotes, worktrees, submodules and

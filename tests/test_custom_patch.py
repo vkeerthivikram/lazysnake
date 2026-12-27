@@ -76,3 +76,61 @@ async def test_save_multiple_paths_reapply_only_selected_hunks(repo, eventually)
         for name in ["a", "b"]:
             assert (repo.root / name).read_text() == "first\n" + data
             assert repo.git("show", ":" + name) == data
+
+
+@pytest.mark.parametrize("mode", ["i", "b", "n", "d", "older", "newer", "stale"])
+async def test_move_patch_preserves_unselected_lines_and_undo(repo, eventually, mode):
+    repo.write("other", "before\n")
+    repo.commit_all("before")
+    path = repo.write("README.md", "initial\nselected\nremaining\n")
+    repo.commit_all("source")
+    source = repo.git("rev-parse", "HEAD").strip()
+    repo.write("other", "after\n")
+    repo.commit_all("after")
+    old = repo.git("rev-parse", "HEAD")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: len(app.commits) == 4)
+        await pilot.press("3", "down", "enter")
+        await eventually(lambda: isinstance(app.screen, ComparisonScreen) and app.screen.selected)
+        await pilot.press("l")
+        await eventually(lambda: isinstance(app.screen, PatchLines))
+        await pilot.press("space", "s")
+        await eventually(lambda: app.custom_patch.parts)
+        await pilot.press("escape")
+        if mode in ("older", "newer"):
+            await pilot.press("down" if mode == "older" else "up")
+        await pilot.press("ctrl+x")
+        await eventually(lambda: isinstance(app.screen, PatchReview))
+        await pilot.press({"older": "m", "newer": "m", "stale": "i"}.get(mode, mode))
+        if mode in ("b", "n"):
+            await pilot.press(*"custom", "enter")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        assert source[:12] in app.screen.prompt
+        if mode == "stale":
+            repo.write("README.md", "unreviewed\n")
+        await pilot.press("y")
+        await app.workers.wait_for_complete(w for w in app.workers if w.group == "action")
+        if mode == "stale":
+            assert repo.git("rev-parse", "HEAD") == old
+            assert path.read_bytes() == b"unreviewed\n"
+            return
+        assert repo.git("rev-parse", "HEAD") != old
+        assert repo.git("show", "HEAD:other") == "after\n"
+        full = "initial\nselected\nremaining\n"
+        rest = "initial\nremaining\n"
+        assert repo.git("show", "HEAD:README.md") == (rest if mode in ("i", "d") else full)
+        assert path.read_bytes() == (rest if mode == "d" else full).encode()
+        assert repo.git("show", ":README.md") == (rest if mode == "d" else full)
+        if mode in ("b", "older"):
+            assert repo.git("show", "HEAD^^:README.md") == "initial\nselected\n"
+        if mode in ("n", "newer"):
+            previous = "HEAD^^" if mode == "n" else "HEAD^"
+            assert repo.git("show", previous + ":README.md") == rest
+        if mode in ("b", "n"):
+            assert repo.git("log", "--format=%s").splitlines().index("custom") == (
+                2 if mode == "b" else 1
+            )
+        await app.undo().wait()
+        assert repo.git("rev-parse", "HEAD") == old
+        assert not repo.git("status", "--porcelain")

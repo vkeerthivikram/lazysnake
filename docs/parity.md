@@ -29,7 +29,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 
 | Context | Rows | Mapped | Limited | Open |
 | --- | ---: | --- | --- | --- |
-| [Global keybindings](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L9-L38) | 30 | 9-20, 22-38 | 21 | — |
+| [Global keybindings](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L9-L38) | 30 | 9-38 | — | — |
 | [List panel navigation](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L44-L55) | 12 | 44-55 | — | — |
 | [Commit files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L61-L76) | 16 | 61-76 | — | — |
 | [Commit message](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L82-L87) | 6 | 82-87 | — | — |
@@ -52,7 +52,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | [Submodules](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L423-L431) | 9 | 423-431 | — | — |
 | [Tags](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L437-L449) | 13 | 437-449 | — | — |
 | [Worktrees](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L455-L460) | 6 | 455-460 | — | — |
-| **Total** | 342 | 341 | 1 | 0 |
+| **Total** | 342 | 342 | 0 | 0 |
 
 ## Local behavior and evidence
 
@@ -217,7 +217,13 @@ tracked file. `D` runs a configured diff tool. `c` checks out the selected regul
 matching the pinned checkout command. `r` restores an eligible clean or absent
 path without changing the index and uses the older version for deletions. In a single
 commit, `d` reviews removal of selected file changes and replays later commits.
-Enter focuses the diff. Press l to choose individual lines or whole hunks of modified regular files. Space toggles a line, h toggles a hunk and s saves. Ctrl+X reviews the custom patch for copy, reset, application or reversal on clean paths. Tests cover [custom patches](../tests/test_custom_patch.py).
+Enter focuses the diff. Press l to choose individual lines or whole hunks of modified regular files. Space toggles a line, h toggles a hunk and s saves. Ctrl+X reviews the custom patch for copy, reset, application or reversal on clean paths. For a selection from a single non-root commit, the menu can remove it,
+move it into the index or another commit, or split a new commit before
+or after its source. Moves build objects with temporary indexes and
+compare the reviewed tip before publication. Deletion uses Git replay.
+Clean tracked files and a linear range of up to 100 commits are required.
+See [patch moves](../src/lazysnake/git/patch_move.py) and
+[custom patch tests](../tests/test_custom_patch.py).
 
 Code [comparison](../src/lazysnake/ui/comparison.py),
 [actions/history](../src/lazysnake/ui/actions/history.py) · Tests

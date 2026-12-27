@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
+from textual import work
 from textual.app import ComposeResult
 from textual.binding import BindingType
 from textual.containers import Vertical
@@ -15,9 +16,11 @@ from textual.widgets import DataTable, Label, RichLog
 
 from lazysnake.git.comparison import Comparison, SelectedPatch
 from lazysnake.git.diff import FileDiff, LineKind
+from lazysnake.git.runner import GitError
 from lazysnake.staging import selection_patch
 
 if TYPE_CHECKING:
+    from lazysnake.git.patch_move import PatchMove
     from lazysnake.ui.app import LazysnakeApp
 
 
@@ -27,6 +30,7 @@ class PatchPart:
     path: str
     text: str
     selected: frozenset[tuple[int, int]]
+    reverse_text: str
 
 
 @dataclass(frozen=True)
@@ -38,19 +42,21 @@ class CustomPatch:
             raise ValueError("Reset the custom patch before switching comparisons.")
         parts = (*(p for p in self.parts if p.path != part.path), part)
         if (
-            sum(len(p.text.encode()) for p in parts) > 512 * 1024
-            or sum(p.text.count("\n") for p in parts) > 5000
+            sum(max(len(p.text.encode()), len(p.reverse_text.encode())) for p in parts) > 512 * 1024
+            or sum(max(p.text.count("\n"), p.reverse_text.count("\n")) for p in parts) > 5000
         ):
             raise ValueError("Select a smaller patch (512 KiB and 5,000 lines).")
         return CustomPatch(parts)
 
-    def build(self) -> SelectedPatch:
+    def build(self, *, reverse: bool = False) -> SelectedPatch:
         from unicodedata import normalize
 
         paths = tuple(p.path for p in self.parts)
         if not paths or len({normalize("NFC", name).casefold() for name in paths}) != len(paths):
             raise ValueError("Choose distinct files.")
-        return SelectedPatch("".join(p.text for p in self.parts), paths, ())
+        return SelectedPatch(
+            "".join(p.reverse_text if reverse else p.text for p in self.parts), paths, ()
+        )
 
 
 class PatchLines(ModalScreen[None]):
@@ -147,7 +153,13 @@ class PatchLines(ModalScreen[None]):
             selected.setdefault(hi, set()).add(li)
         text = selection_patch(self.fd, selected)
         text.encode()
-        return PatchPart(self.comparison, self.fd.path, text, frozenset(self.selected))
+        return PatchPart(
+            self.comparison,
+            self.fd.path,
+            text,
+            frozenset(self.selected),
+            selection_patch(self.fd, selected, reverse=True),
+        )
 
     def action_copy(self) -> None:
         try:
@@ -182,6 +194,11 @@ class PatchReview(ModalScreen[None]):
         ("x", "reset", "Reset"),
         ("a", "apply(False)", "Apply"),
         ("r", "apply(True)", "Reverse"),
+        ("i", "rewrite('index')", "Move to index"),
+        ("d", "rewrite('delete')", "Remove from history"),
+        ("m", "rewrite('move')", "Move to selected commit"),
+        ("b", "rewrite('before')", "New commit before"),
+        ("n", "rewrite('after')", "New commit after"),
     ]
 
     def __init__(self, patch: SelectedPatch) -> None:
@@ -192,7 +209,10 @@ class PatchReview(ModalScreen[None]):
         with Vertical() as box:
             box.border_title = f"Custom patch · {len(self.patch.paths)} files"
             yield RichLog(auto_scroll=False, wrap=False)
-            yield Label("a apply · r reverse · y copy · x reset · Esc back")
+            yield Label(
+                "a apply · r reverse · y copy · x reset · Esc back\n"
+                "i to index · d delete · m to commit · b/n new before/after"
+            )
 
     def on_mount(self) -> None:
         view = self.query_one(RichLog)
@@ -211,7 +231,9 @@ class PatchReview(ModalScreen[None]):
         snapshot = self.app.snapshot
 
         def submit() -> None:
-            self.app.apply_custom_patch(self.patch, snapshot, reverse)
+            self.app.apply_custom_patch(
+                self.app.custom_patch.build(reverse=reverse), snapshot, reverse
+            )
             self.dismiss()
 
         verb = "Reverse" if reverse else "Apply"
@@ -220,3 +242,81 @@ class PatchReview(ModalScreen[None]):
             "The index stays unchanged.",
             submit,
         )
+
+    def action_rewrite(self, mode: str) -> None:
+        from lazysnake.ui.modals import InputScreen
+
+        if mode in ("before", "after"):
+            self.app.push_screen(
+                InputScreen(f"New commit {mode} the source"),
+                lambda message: self.review_move(mode, message) if message else None,
+            )
+        else:
+            self.review_move(mode, "")
+
+    @work(exclusive=True, group="review-patch-move")
+    async def review_move(self, mode: str, message: str) -> None:
+        from lazysnake.git.patch_move import PatchMove
+
+        app = self.app
+        patch = app.custom_patch
+        item = app.commits_panel.selected_item
+        destination = item.commit.sha if mode == "move" and item else ""
+        snapshot = app.snapshot
+        try:
+            async with app._git_lock:
+                edit = await PatchMove.review(
+                    app.git,
+                    snapshot,
+                    patch.parts[0].comparison,
+                    self.patch,
+                    patch.build(reverse=True),
+                    mode,
+                    destination,
+                    message,
+                )
+                removal = await edit.removal(app.git) if mode == "delete" else None
+        except (GitError, ValueError) as err:
+            self.notify(str(err), severity="warning")
+            return
+        if app.screen is not self or app.custom_patch != patch:
+            return
+
+        def apply() -> None:
+            self.dismiss()
+            if removal:
+                app.apply_replacement(removal)
+            else:
+                app.run_worker(_publish(app, edit, patch), exclusive=True, group="action")
+
+        app.confirm(
+            f"{edit.description}?\nSource {edit.source[:12]} · {len(edit.patch.paths)} file(s)\n"
+            f"Rewrite {len(edit.plan.order)} commit(s) on {edit.plan.branch} "
+            f"from tip {edit.plan.tip[:12]}. Existing signatures will change."
+            + (" Later commits may conflict." if removal else ""),
+            apply,
+        )
+
+
+async def _publish(app: LazysnakeApp, edit: PatchMove, patch: CustomPatch) -> None:
+    try:
+        async with app._git_lock:
+            tip = await edit.build(app.git)
+    except GitError as err:
+        app.notify(str(err), severity="error")
+        return
+    ok = await app.mutate(
+        "move patch",
+        "update-ref",
+        "--no-deref",
+        "-m",
+        "lazysnake: move custom patch",
+        f"refs/heads/{edit.plan.branch}",
+        tip,
+        edit.plan.tip,
+        prepare=lambda: edit.plan.check(app.git),
+        success=f"Moved patch from {edit.source[:12]}",
+        refresh_on_error=True,
+    )
+    if ok and app.custom_patch == patch:
+        app.custom_patch = CustomPatch()
