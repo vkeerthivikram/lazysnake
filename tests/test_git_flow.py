@@ -52,7 +52,7 @@ async def test_flow_start_and_finish(repo, eventually, key, prefix, base):
         assert "Keep the source branch" in app.screen.prompt
         await pilot.press("y")
         await eventually(lambda: "git merge" in _log(app) and app.snapshot.branch == "develop")
-        await app.workers.wait_for_complete()
+        await app.workers.wait_for_complete(w for w in app.workers if w.group == "action")
         assert repo.git("rev-parse", "develop^2") == sha
         assert repo.git("rev-parse", prefix + "example") == sha
         if key == "f":
