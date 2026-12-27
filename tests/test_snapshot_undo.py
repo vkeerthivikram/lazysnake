@@ -729,14 +729,14 @@ async def test_cancelled_ignore_write_finishes_before_next_write(repo, monkeypat
     calls = 0
     real_write = files_module._atomic_write_text
 
-    def blocked_write(path: Path, text: str) -> None:
+    def blocked_write(path: Path, text: str, previous: tuple[bool, str]) -> None:
         nonlocal calls
         calls += 1
         if calls == 1:
             started.set()
             if not release.wait(5):
                 raise TimeoutError("test write was not released")
-        real_write(path, text)
+        real_write(path, text, previous)
 
     monkeypatch.setattr(files_module, "_atomic_write_text", blocked_write)
     app = LazysnakeApp(Git(repo.root))
@@ -750,9 +750,12 @@ async def test_cancelled_ignore_write_finishes_before_next_write(repo, monkeypat
         second = app.ignore_file(FileEntry(path="second.txt", index_status="?"))
         release.set()
         await second.wait()
-        await pilot.pause()
-
-    assert (repo.root / ".gitignore").read_text().splitlines() == ["/first.txt", "/second.txt"]
+        path = repo.root / ".gitignore"
+        assert path.read_text().splitlines() == ["/first.txt", "/second.txt"]
+        await app.undo().wait()
+        assert path.read_bytes() == b"/first.txt\n"
+        await app.undo().wait()
+        assert not path.exists()
 
 
 async def test_cancelled_union_write_finishes_before_following_action(repo, monkeypatch) -> None:
@@ -1056,3 +1059,45 @@ async def test_incomplete_ignored_index_listing_blocks_capture(repo, monkeypatch
     with pytest.raises(GitError, match="Incomplete list of tracked ignored paths"):
         await capture(git, None)
     assert not repo.git("show-ref", SNAPSHOT_REF, check=False)
+
+
+@pytest.mark.parametrize("exists", [False, True])
+async def test_ignore_preserves_editor_save_during_checkpoint(repo, monkeypatch, exists):
+    path = repo.root / ".gitignore"
+    if exists:
+        repo.write(".gitignore", "*.tmp\n")
+    repo.write("log", "output\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await app._refreshed()
+        entry = next(f for f in app.snapshot.files if f.path == "log")
+        await app.toggle_stage(entry, staged_view=False).wait()
+        await app.undo().wait()
+        assert app._redo_stack
+        before = app._undo_stack.copy(), app._redo_stack.copy()
+        original = app._checkpoint
+
+        async def concurrent_save(**kwargs):
+            result = await original(**kwargs)
+            path.write_bytes(b"editor save\r\n")
+            return result
+
+        monkeypatch.setattr(app, "_checkpoint", concurrent_save)
+        await app.ignore_file(entry).wait()
+        assert path.read_bytes() == b"editor save\r\n"
+        assert (app._undo_stack, app._redo_stack) == before
+
+
+@pytest.mark.parametrize("exists", [False, True])
+async def test_ignore_refuses_excluded_rules_file(repo, exists):
+    repo.write(".git/info/exclude", "/.gitignore\n")
+    path = repo.root / ".gitignore"
+    if exists:
+        repo.write(".gitignore", "*.tmp\n")
+    repo.write("log", "output\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await app._refreshed()
+        await app.ignore_file(next(f for f in app.snapshot.files if f.path == "log")).wait()
+        assert (path.read_bytes() if path.exists() else None) == (b"*.tmp\n" if exists else None)
+        assert not app._undo_stack

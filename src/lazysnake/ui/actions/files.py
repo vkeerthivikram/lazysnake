@@ -84,6 +84,8 @@ class FilesActions:
         mutate: Callable[..., Any]
         _checkpoint: Callable[..., Any]
         _seal_checkpoint: Callable[..., Any]
+        _undo_stack: list[Any]
+        _redo_stack: list[Any]
         resolve_conflicts: Callable[..., Worker[None]]
         _file_write_lock: asyncio.Lock
         _git_lock: asyncio.Lock
@@ -460,13 +462,23 @@ class FilesActions:
         if not entry.untracked:
             self.notify("Ignore applies to untracked files only.", severity="warning")
             return
-        if "\n" in entry.path or "\r" in entry.path or gitignore.is_symlink():
+        if "\n" in entry.path or "\r" in entry.path or entry.path.casefold() == ".gitignore":
             self.notify("Cannot safely add this path to .gitignore", severity="warning")
             return
         pattern = _ignore_pattern(entry.path)
         try:
             async with self._file_write_lock, self._git_lock:
-                existed, existing = await asyncio.to_thread(_read_optional_text, gitignore)
+                previous = await asyncio.to_thread(_read_optional_text, gitignore)
+                try:
+                    await self.git.run("check-ignore", "-q", "--", ".gitignore")
+                except GitError as err:
+                    if err.returncode != 1:
+                        raise
+                else:
+                    self.notify("Cannot undo edits to an ignored .gitignore.", severity="warning")
+                    return
+                existed, existing = previous
+                stacks = self._undo_stack.copy(), self._redo_stack.copy()
                 checkpoint = await self._checkpoint(remove_paths=() if existed else (".gitignore",))
                 content = (
                     existing
@@ -474,7 +486,18 @@ class FilesActions:
                     + pattern
                     + "\n"
                 )
-                await _atomic_write_async(gitignore, content)
+                try:
+                    await _atomic_write_async(gitignore, content, previous)
+                except asyncio.CancelledError:
+                    # The shielded writer finished under the lock. A later
+                    # ignore must not strand this edit without a usable undo.
+                    await self._seal_checkpoint(checkpoint)
+                    raise
+                except OSError:
+                    # A rejected write must not claim ownership of a file
+                    # another process created, or discard a pending redo.
+                    self._undo_stack[:], self._redo_stack[:] = stacks
+                    raise
                 await self._seal_checkpoint(checkpoint)
         except GitError as err:
             self._notify_error("ignore", err)
@@ -601,23 +624,23 @@ def file_guard(
 
 def _read_optional_text(path: Path) -> tuple[bool, str]:
     try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise OSError("Refusing to edit a nonregular .gitignore")
         return True, path.read_bytes().decode("utf-8", "surrogateescape")
     except FileNotFoundError:
         return False, ""
 
 
-async def _atomic_write_async(path: Path, text: str) -> None:
-    task = asyncio.create_task(asyncio.to_thread(_atomic_write_text, path, text))
+async def _atomic_write_async(path: Path, text: str, previous: tuple[bool, str]) -> None:
+    task = asyncio.create_task(asyncio.to_thread(_atomic_write_text, path, text, previous))
     try:
         await asyncio.shield(task)
     except asyncio.CancelledError:
-        try:
-            await task
-        finally:
-            raise
+        await task
+        raise
 
 
-def _atomic_write_text(path: Path, text: str) -> None:
+def _atomic_write_text(path: Path, text: str, previous: tuple[bool, str]) -> None:
     target = path
     if target.is_symlink():
         raise OSError("Refusing to replace a symbolic link")
@@ -632,6 +655,8 @@ def _atomic_write_text(path: Path, text: str) -> None:
             stream.write(text.encode("utf-8", "surrogateescape"))
         if mode is not None:
             temporary.chmod(mode)
+        if _read_optional_text(target) != previous:
+            raise OSError(".gitignore changed during capture. Review the new content.")
         os.replace(temporary, target)
     finally:
         if temporary is not None:

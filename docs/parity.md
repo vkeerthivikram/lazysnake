@@ -155,6 +155,8 @@ Code [modals](../src/lazysnake/ui/modals.py) · Tests [grep staging](../tests/te
 configured diff tool. `Alt+F` filters by status. `a` stages only visible paths when
 filtered. `y` copies paths and `i` edits `.gitignore`. `Ctrl+O` adds names, absolute paths
 and selected or repository-wide diffs. `I` also offers local exclusion across worktrees.
+Ignore rechecks the rules file after capture and refuses edits to an ignored
+`.gitignore`. See [concurrent edit and cancellation tests](../tests/test_snapshot_undo.py).
 `Alt+S` offers five stash modes including unstaged tracked edits without moving HEAD.
 Diff copying and unstaged-only stash reject patches over 8 MiB.
 See [Files menu tests](../tests/test_file_menus.py).

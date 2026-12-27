@@ -118,7 +118,7 @@ in Branches and press `r` to review the rebase.
 | `s` / `S` / `w` | Stash all / stash with a message / stash selected paths including their staged changes |
 | `Alt+S` | Choose tracked, keep index, include untracked, staged only or unstaged tracked only. Enter accepts a blank stash message |
 | `Ctrl+O` | Copy the name, relative or absolute path, or a staged or unstaged diff for the selection or all files |
-| `I` | Ignore an untracked file in .gitignore or exclude it locally in info/exclude. Local exclusions affect linked worktrees and are outside session undo |
+| `I` | Ignore an untracked file in .gitignore or exclude it locally in info/exclude. Local exclusions affect linked worktrees and are outside session undo. LazySnake skips edits if .gitignore is itself ignored or its content changes during capture |
 | `i` / `y` / `E` | Ignore an untracked file / copy path / open in the configured editor |
 | `h` / `B` | Follow file history across renames / inspect blame |
 | `o` / `t` / `b` | Resolve the whole conflicted file with ours / theirs / both |
