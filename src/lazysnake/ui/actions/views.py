@@ -38,7 +38,7 @@ from lazysnake.ui.panels import MAX_DIFF_ROWS
 MAX_DIFF_OUTPUT_BYTES = 8 * 1024 * 1024
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Coroutine
     from typing import Any
 
     from textual.widget import Widget
@@ -227,14 +227,18 @@ class MainViewMixin:
             if cached:
                 self.diff_view.set_diff(cached, reverse=False)
                 return
-        fetch = asyncio.create_task(self._main_files())
+        await self._paint_together(self.diff_view, self._main_files())
+
+    async def _paint_together(self, widget: Widget, update: Coroutine[Any, Any, None]) -> None:
+        """Share one frame with fast reads, without blocking input on slow Git."""
+        fetch = asyncio.create_task(update)
         try:
             try:
-                with self.diff_view.app.batch_update():
+                with widget.app.batch_update():
                     await asyncio.wait([fetch], timeout=0.006)
             finally:
                 # A screen timer that fired during the batch may have paused.
-                self.diff_view.refresh()
+                widget.refresh()
             await fetch
         finally:
             # asyncio.wait doesn't cancel its children on supersession.

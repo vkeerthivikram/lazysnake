@@ -758,7 +758,12 @@ class LazysnakeApp(
             return False
         if success is not None:
             self.notify(success)
-        await self._refreshed(force=not index_only)
+        if index_only and self.command_log.is_mounted:
+            # A frame for just the command log can delay the new Files
+            # heading while the matching status read is already in flight.
+            await self._paint_together(self.command_log, self._refreshed(force=False))
+        else:
+            await self._refreshed(force=not index_only)
         return True
 
     def confirm(self, prompt: str, on_ok: Callable[[], object]) -> None:

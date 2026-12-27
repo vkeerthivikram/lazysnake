@@ -354,3 +354,28 @@ async def test_revisited_patch_never_bypasses_stage_validation(repo, eventually)
         await app.stage_from_diff("hunk").wait()
         assert repo.git("show", ":a") == "base\n"
         assert not app._undo_stack
+
+
+async def test_slow_refresh_releases_paint_and_cancels_child(repo, eventually):
+    app = LazysnakeApp(Git(repo.root))
+    started = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def slow():
+        try:
+            started.set()
+            await asyncio.Event().wait()
+        finally:
+            stopped.set()
+
+    async with app.run_test():
+        await eventually(lambda: app.snapshot.oid and not app.workers)
+        task = asyncio.create_task(app._paint_together(app.command_log, slow()))
+        await eventually(started.is_set)
+        await eventually(lambda: not app._batch_count)
+        assert not task.done()
+        task.cancel()
+        result = await asyncio.gather(task, return_exceptions=True)
+        assert isinstance(result[0], asyncio.CancelledError)
+        assert stopped.is_set()
+        assert not app._batch_count
