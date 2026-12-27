@@ -272,3 +272,30 @@ async def test_small_diff_resizes_and_repaints_after_navigation(repo, eventually
         await eventually(lambda: view.current_fd and view.current_fd.path == "a")
         await app.wait_for_refresh()
         assert not any("right-edge" in row.text for row in app.screen._compositor.render_strips())
+
+
+async def test_in_place_staging_refresh_updates_selection_and_status(repo, eventually):
+    for name in ("a", "b"):
+        repo.write(name, "initial\n")
+    repo.commit_all("tracked")
+    for name in ("a", "b"):
+        repo.write(name, "modified\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        panel = app.files_panel
+        await eventually(lambda: panel.selected_item)
+        await pilot.press("j")
+        await eventually(lambda: panel.selected_key() == ("b", False))
+        row = panel.selected_item
+        for staged in (True, False):
+            await pilot.press("a")
+            await eventually(lambda staged=staged: panel.selected_key() == ("b", staged))
+            assert panel.selected_item is row
+            assert row.key == ("b", staged)
+            await eventually(
+                lambda staged=staged: app.diff_view.current_fd and app.diff_view.reverse == staged
+            )
+            await app.wait_for_refresh()
+            heading = "Staged changes" if staged else "Unstaged changes"
+            assert any(heading in strip.text for strip in app.screen._compositor.render_strips())
+        assert not repo.git("diff", "--cached")

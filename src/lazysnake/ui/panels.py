@@ -15,7 +15,7 @@ from textual.geometry import Region, Size
 from textual.reactive import reactive
 from textual.scroll_view import ScrollView
 from textual.strip import Strip
-from textual.widgets import ListItem, ListView, RichLog, Static
+from textual.widgets import Label, ListItem, ListView, RichLog, Static
 
 from lazysnake.git.branch import Branch
 from lazysnake.git.diff import FileDiff, LineKind, PatchLine
@@ -80,6 +80,10 @@ class FileItem(_TextItem):
     def __init__(self, entry: FileEntry, *, staged_view: bool, tree: bool = False) -> None:
         self.entry = entry
         self.staged_view = staged_view
+        super().__init__(self._label(tree))
+
+    def _label(self, tree: bool) -> Text:
+        entry, staged_view = self.entry, self.staged_view
         code = entry.display
         if staged_view:
             code = f"{code[0]} "
@@ -97,8 +101,15 @@ class FileItem(_TextItem):
         if entry.orig_path is not None:
             name = f"{entry.orig_path} → {name}"
         indent = "  " * path.count("/") if tree else ""
-        text = Text.assemble((f"{indent}{code:<2} ", style), (name, style))
-        super().__init__(text)
+        return Text.assemble((f"{indent}{code:<2} ", style), (name, style))
+
+    def update_status(self, entry: FileEntry, staged: bool) -> None:
+        if self.entry == entry and self.staged_view == staged:
+            return
+        self.entry, self.staged_view = entry, staged
+        self._text = self._label(False)
+        self._text.expand_tabs()
+        self.refresh()
 
     @property
     def key(self) -> tuple[str, bool]:
@@ -230,8 +241,44 @@ class FilesPanel(PagedList[FileRow]):
                 return True
         return False
 
+    def _update_file_rows(self, rows: list[FileRow | str]) -> bool:
+        # When only status letters and group labels change, preserve the
+        # mounted widgets, cursor and scroll position. A renamed, reordered,
+        # paged or folded list still needs the normal keyed rebuild.
+        if (
+            self.tree_mode
+            or not rows
+            or len(rows) > self.page_size
+            or not (len(rows) == len(self.rows) == len(self.children))
+        ):
+            return False
+        updates: list[tuple[FileItem, FileEntry, bool]] = []
+        headings: list[tuple[Label, str]] = []
+        for child, old, row in zip(self.children, self.rows, rows, strict=True):
+            if isinstance(row, str) and isinstance(old, str) and child.disabled:
+                if old != row:
+                    headings.append((child.query_one(Label), row))
+            elif (
+                isinstance(row, tuple)
+                and isinstance(old, tuple)
+                and isinstance(child, FileItem)
+                and child.entry.path == row[0].path
+                and child.entry.orig_path == row[0].orig_path
+            ):
+                updates.append((child, *row))
+            else:
+                return False
+        self.rows = rows
+        for item, entry, staged in updates:
+            item.update_status(entry, staged)
+        for label, title in headings:
+            label.update(Text(title, style="dim bold"))
+        return True
+
     def set_files(self, files: list[FileEntry], *, filter_text: str | None = None) -> None:
         previous = self.selected_item
+        previous_key = previous.key if previous else None
+        previous_entry = previous.entry if previous else None
         location = self._location if self.tree_mode else None
         changed_filter = filter_text != self._filter_text
         if changed_filter:
@@ -267,7 +314,8 @@ class FilesPanel(PagedList[FileRow]):
         if rows != self.rows:
             self._range_start = None
         filtered = filter_text or self.status_filter != FILTERS[0]
-        self.set_rows(rows or ["(no matches)" if filtered else "(no changes)"])
+        if not self._update_file_rows(rows):
+            self.set_rows(rows or ["(no matches)" if filtered else "(no changes)"])
         self._update_marks()
         if self.tree_mode and filter_text and changed_filter and self.selected_item is None:
             first = next((i for i, row in enumerate(rows) if isinstance(row, tuple)), None)
@@ -280,20 +328,24 @@ class FilesPanel(PagedList[FileRow]):
                     return
         # Keep Space moving through the same group instead of immediately
         # offering to undo the file that just crossed the index.
-        if previous and (not self.selected_item or self.selected_item.key != previous.key):
-            side = previous.staged_view
+        if (
+            previous_key
+            and previous_entry
+            and (not self.selected_item or self.selected_item.key != previous_key)
+        ):
+            side = previous_key[1]
             candidates = [
                 (i, row[0].path)
                 for i, row in enumerate(rows)
                 if isinstance(row, tuple) and row[1] == side and not row[0].unmerged
             ]
-            if candidates and not previous.entry.unmerged:
+            if candidates and not previous_entry.unmerged:
                 following = next(
-                    (i for i, path in candidates if path >= previous.entry.path), candidates[-1][0]
+                    (i for i, path in candidates if path >= previous_entry.path), candidates[-1][0]
                 )
                 self.select_position(following)
-            elif not previous.entry.unmerged:
-                self.select_file(previous.entry.path, staged=not side, reveal=False)
+            elif not previous_entry.unmerged:
+                self.select_file(previous_entry.path, staged=not side, reveal=False)
 
     def _rebuild(self) -> None:
         self.set_files(self.app.snapshot.files, filter_text=self._filter_text)
