@@ -238,21 +238,25 @@ async def test_todo_editor_screen_flow(repo, eventually) -> None:
         repo.write(f"{n}.txt", f"{n}\n")
         repo.commit_all(f"commit {n}")
 
+    from lazysnake.ui.modals import RebaseTodoScreen
+
     app = LazysnakeApp(Git(repo.root))
     async with app.run_test() as pilot:
-        await app.refresh_state().wait()
-        await pilot.pause()
-
-        # Open the todo editor from the OLDEST of the three commits.
+        await app._refreshed()
+        await eventually(lambda: any(c.subject == "commit one" for c in app.commits))
         oldest = next(c for c in app.commits if c.subject == "commit one")
         app.request_todo_editor(oldest)
-        await pilot.pause()
-        await pilot.pause()
-        await pilot.pause()
-
-        # Drop the first todo entry, then run the rebase.
+        await eventually(
+            lambda: (
+                isinstance(app.screen, RebaseTodoScreen)
+                and app.screen.view.has_focus
+                and app.screen.view.position == 0
+            )
+        )
+        first = app.screen.plan.entries[0]
+        assert first.sha == oldest.sha
         await pilot.press("d")
-        await pilot.pause()
+        await eventually(lambda: first.verb == "drop")
         await pilot.press("c")
         await eventually(
             lambda: (

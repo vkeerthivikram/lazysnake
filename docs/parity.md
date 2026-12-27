@@ -668,3 +668,49 @@ hit process exhaustion during the return traversal. With serialization,
 four 125×42 sessions exited successfully (median 364.2 ms forward and
 449.5 ms back). These are stress-test results on the constrained host,
 without a paired LazyGit timing.
+
+### Paired terminal checkpoint at `38efa65`
+
+After a Cloud worker restart restored process capacity, all six scenarios
+from `34d9b51` and the 70-key burst exited 0. The same software, 125×42
+terminal, six alternating sessions per client, fixtures and sample counts
+were used. Each burst session measured one complete traversal per direction.
+Times are median milliseconds. Ratios divide elapsed time by LazyGit's
+time using the displayed values. Treat the earlier constrained diagnostic
+separately.
+
+| Scenario and endpoint | LazyGit ms | Source ms | Source ratio | Archive ms | Archive ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single file startup | 72.8 | 620.0 | 8.52× | 626.1 | 8.60× |
+| Stage to index | 5.6 | 8.4 | 1.50× | 8.0 | 1.43× |
+| Unstage to index | 6.1 | 10.8 | 1.77× | 9.7 | 1.59× |
+| Stage to status | 8.4 | 31.4 | 3.74× | 27.8 | 3.31× |
+| Unstage to status | 8.9 | 30.9 | 3.47× | 30.5 | 3.43× |
+| Two files startup | 69.7 | 554.9 | 7.96× | 668.8 | 9.60× |
+| Next to changed line | 9.4 | 17.7 | 1.88× | 12.7 | 1.35× |
+| Previous to changed line | 9.0 | 12.5 | 1.39× | 11.8 | 1.31× |
+| Long diff startup | 82.3 | 568.0 | 6.90× | 631.6 | 7.67× |
+| Next to long diff | 10.4 | 18.0 | 1.73× | 19.1 | 1.84× |
+| Previous to short diff | 9.2 | 15.1 | 1.64× | 18.6 | 2.02× |
+| Larger repository startup | 78.3 | 488.9 | 6.24× | 615.9 | 7.87× |
+| Large stage to index | 7.8 | 14.3 | 1.83× | 12.1 | 1.55× |
+| Large unstage to index | 10.1 | 12.1 | 1.20× | 12.2 | 1.21× |
+| Large stage to status | 10.8 | 34.4 | 3.19× | 38.4 | 3.56× |
+| Large unstage to status | 13.4 | 35.4 | 2.64× | 35.7 | 2.66× |
+| Larger navigation startup | 76.7 | 510.0 | 6.65× | 629.5 | 8.21× |
+| Large next to changed line | 9.9 | 14.4 | 1.45× | 16.2 | 1.64× |
+| Large previous to changed line | 8.1 | 11.6 | 1.43× | 12.4 | 1.53× |
+| Eleven edited files startup | 79.9 | 554.2 | 6.94× | 696.4 | 8.72× |
+| First visit via j | 8.1 | 18.5 | 2.28× | 17.8 | 2.20× |
+| Return via k | 8.5 | 16.4 | 1.93× | 17.1 | 2.01× |
+| Burst startup | 79.4 | 618.4 | 7.79× | 707.2 | 8.91× |
+| 70 keys forward | 12.4 | 185.2 | 14.94× | 175.2 | 14.13× |
+| 70 keys back | 12.3 | 221.4 | 18.00× | 195.7 | 15.91× |
+
+The closest result was large unstage to index at 83.5% of LazyGit speed
+for source. All medians missed the 90% goal. Startup and rapid navigation
+showed the largest relative gaps. A separate instrumented source run
+counted 143 file-list index notifications and five preview reads for 140
+keys including the initial render. Measure the cost of styling intermediate
+rows before changing input dispatch. Keep every cursor move, range and
+history entry, and verify the destination before staging.
