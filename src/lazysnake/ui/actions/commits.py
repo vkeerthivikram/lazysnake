@@ -70,6 +70,7 @@ class CommitsActions:
         mutate: Callable[..., Any]
         confirm: Callable[..., Any]
         _checkpoint: Callable[..., Any]
+        _continued_checkpoint: Callable[..., Any]
         _seal_checkpoint: Callable[..., Any]
         _notify_error: Callable[..., Any]
         refresh_state: Callable[..., Any]
@@ -683,16 +684,21 @@ class CommitsActions:
                 async with self._git_lock:
                     fixup = (await self.git.run("rev-parse", "--verify", "HEAD")).strip()
 
+                    checkpoint = await self._continued_checkpoint()
+
                     async def verify_fixup() -> None:
                         await plan.check(self.git, fixup=fixup)
 
-                    await rebase_with_ops(
-                        self.git,
-                        plan.base,
-                        {fixup: "fixup"},
-                        order=[plan.target.sha, fixup, *plan.order[1:]],
-                        prepare=verify_fixup,
-                    )
+                    try:
+                        await rebase_with_ops(
+                            self.git,
+                            plan.base,
+                            {fixup: "fixup"},
+                            order=[plan.target.sha, fixup, *plan.order[1:]],
+                            prepare=verify_fixup,
+                        )
+                    finally:
+                        await self._seal_checkpoint(checkpoint)
         except GitError as err:
             if made_fixup:
                 self.notify(
@@ -903,7 +909,9 @@ class CommitsActions:
             try:
                 raw = await self._commit_patch(commit)
                 if raw.strip():
-                    await self.run_git("apply", input=raw, checkpoint=applied == 0)
+                    await self.run_git(
+                        "apply", input=raw, checkpoint=applied == 0, continuation=applied > 0
+                    )
                     applied += 1
             except GitError as err:
                 self._notify_error("patch apply", err)

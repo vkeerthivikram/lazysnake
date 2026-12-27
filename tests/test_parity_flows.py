@@ -34,6 +34,13 @@ async def test_undo_redo_stack(repo) -> None:
         assert repo.git("rev-parse", "HEAD").strip() == first
         await app.undo().wait()
         await pilot.pause()
+        # The second undo crosses edits made outside the app. Preserve those
+        # bytes and the staged entry until the caller removes them explicitly.
+        assert repo.git("rev-parse", "HEAD").strip() == first
+        assert repo.git("show", ":b.txt") == "b\n"
+        assert (repo.root / "b.txt").read_bytes() == b"b\n"
+        repo.git("rm", "-f", "b.txt")
+        await app.undo().wait()
         assert repo.git("rev-parse", "HEAD").strip() == initial
 
         await app.redo().wait()

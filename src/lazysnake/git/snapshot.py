@@ -271,6 +271,12 @@ async def restore(git: Git, snap: Snapshot) -> None:
         else:
             await git.run("update-ref", "--no-deref", "HEAD", snap.head)
         await git.run("reset", "--hard", snap.head)
+        # reset writes ORIG_HEAD even when there was none in the snapshot.
+        # Leaving it behind would make the next guarded undo look stale.
+        if "ORIG_HEAD" not in snap.git_state:
+            orig_path = git_dir / "ORIG_HEAD"
+            if orig_path.is_file() and orig_path.read_bytes().strip() == snap.head.encode():
+                orig_path.unlink()
 
     # `git diff A B --diff-filter=D` names paths present in A and absent
     # from B. Compare the restored HEAD (or the pre-restore HEAD when the

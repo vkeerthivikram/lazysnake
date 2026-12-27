@@ -597,13 +597,9 @@ class LazysnakeApp(
                 )
                 checkpoint_target = None
                 if continuation:
-                    last = self._undo_stack[-1] if self._undo_stack else None
-                    if checkpoint or not isinstance(last, Snapshot):
-                        raise GitError(list(args), 1, "", "Missing checkpoint for this operation.")
-                    await last.verify_current(
-                        self.git, await capture(self.git, self._last_snapshot_commit)
-                    )
-                    checkpoint_target = last
+                    if checkpoint:
+                        raise GitError(list(args), 1, "", "Conflicting checkpoint options.")
+                    checkpoint_target = await self._continued_checkpoint()
                 if checkpoint:
                     try:
                         if remove_paths:
@@ -671,6 +667,14 @@ class LazysnakeApp(
             raise
         self.command_log.write_command(display, ok=True)
         return out
+
+    async def _continued_checkpoint(self) -> Snapshot:
+        """Verify the preceding step under the writer lock before continuing."""
+        last = self._undo_stack[-1] if self._undo_stack else None
+        if not isinstance(last, Snapshot):
+            raise GitError(["checkpoint"], 1, "", "Missing checkpoint for this operation.")
+        await last.verify_current(self.git, await capture(self.git, self._last_snapshot_commit))
+        return last
 
     async def _seal_checkpoint(self, target: Snapshot) -> None:
         """Bind full undo to the observed post-action state while holding the writer lock."""
