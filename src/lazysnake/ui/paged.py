@@ -178,3 +178,64 @@ class PagedList(PageNavigation[T], ListView, can_focus=True, can_focus_children=
             self.mount(*items, before=0 if self.children else None)
         self._page_subtitle()
         self.index = target - self.page_start if target is not None else None
+
+
+class RangeList(PagedList[T]):
+    """Keep the anchor in model coordinates. Never expand a mutation to a range."""
+
+    RANGE_ACTIONS: ClassVar[list[tuple[str, str]]] = [
+        ("toggle_range", "toggle range for copying"),
+        ("range_down", "extend range down"),
+        ("range_up", "extend range up"),
+    ]
+    RANGE_BINDINGS: ClassVar[list[BindingType]] = [
+        ("alt+z", "toggle_range", "Range"),
+        ("shift+down", "range_down", "Extend down"),
+        ("shift+up", "range_up", "Extend up"),
+    ]
+    range_anchor: int | None = None
+
+    def set_rows(self, rows: list[T | str], *, reset: bool = False) -> None:
+        if reset or rows != self.rows:
+            self.range_anchor = None
+        super().set_rows(rows, reset=reset)
+
+    def _load_page(self, target: int | None) -> None:
+        super()._load_page(target)
+        if self.range_anchor is not None:
+            self._paint_range()
+
+    def watch_index(self, old_index: int | None, new_index: int | None) -> None:
+        super().watch_index(old_index, new_index)
+        if self.range_anchor is not None:
+            self._paint_range()
+
+    def _paint_range(self) -> None:
+        first, last = -1, -1
+        if self.range_anchor is not None and self.position is not None:
+            first, last = sorted((self.range_anchor, self.position))
+        for i, child in enumerate(self.children, self.page_start):
+            child.set_class(first <= i <= last and not child.disabled, "range-row")
+
+    def action_toggle_range(self) -> None:
+        self.range_anchor = self.position if self.range_anchor is None else None
+        self._paint_range()
+
+    def action_range_down(self) -> None:
+        if self.range_anchor is None:
+            self.action_toggle_range()
+        self.action_cursor_down()
+
+    def action_range_up(self) -> None:
+        if self.range_anchor is None:
+            self.action_toggle_range()
+        self.action_cursor_up()
+
+    def copy_rows(self, value: Callable[[T], str]) -> bool:
+        if self.position is None or self.range_anchor is None:
+            return False
+        first, last = sorted((self.range_anchor, self.position))
+        values = [value(row) for row in self.rows[first : last + 1] if not isinstance(row, str)]
+        self.app.copy_to_clipboard("\n".join(values))
+        self.notify(f"Copied {len(values)} rows")
+        return True

@@ -17,7 +17,7 @@ from lazysnake.git.submodule import Submodule
 from lazysnake.git.worktree import Worktree
 from lazysnake.keymap import list_tab_bindings
 from lazysnake.rebase import TodoPlan
-from lazysnake.ui.paged import PagedList
+from lazysnake.ui.paged import PagedList, RangeList
 
 MAX_GREP_MATCHES = 200
 
@@ -536,10 +536,11 @@ class GrepScreen(ModalScreen[GrepMatch]):
         self.dismiss(None)
 
 
-class _PathChoices(PagedList[Worktree | Submodule]):
+class _PathChoices(RangeList[Worktree | Submodule]):
     """Filter rows by path, and keep actions tied to the visible row."""
 
     BINDINGS: ClassVar[list[BindingType]] = [
+        *RangeList.RANGE_BINDINGS,
         ("/", "filter", "Filter"),
         ("y", "copy_path", "Copy path"),
         ("ctrl+o", "copy_name", "Copy name"),
@@ -580,6 +581,8 @@ class _PathChoices(PagedList[Worktree | Submodule]):
         self.set_rows([*matches] or ["No matches" if self.entries else "(empty)"], reset=True)
 
     def action_copy_path(self) -> None:
+        if self.copy_rows(lambda row: row.path):
+            return
         if row := self.selected:
             self.app.copy_to_clipboard(row.path)
             self.notify("Copied path")

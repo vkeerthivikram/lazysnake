@@ -211,6 +211,15 @@ On a committed diff line it looks for an open PR whose branch tip matches HEAD
 and builds a line link. New local lines cannot be linked. Lookup requires
 `gh` with access to the project. Confirm the lookup and browser launch separately.
 
+### List ranges
+
+In Branches, Tags, Stash, Commits, remotes, worktrees, submodules and
+history tables, toggle a range with `Alt+Z` or extend it with `Shift+↑` and
+`Shift+↓`. Copy with `Y` in Commits and branch history or `y` elsewhere.
+In commit files, Space marks the range for a later patch review. Other
+single-row actions still use the cursor. Slash searches the current history
+or blame page. In Files, `v` starts or finishes a range for batch operations.
+
 ### Commits and history
 
 | Keys | Action |

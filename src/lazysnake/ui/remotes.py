@@ -15,7 +15,7 @@ from textual.widgets import Label, ListItem
 from lazysnake.git.remote import Remote
 from lazysnake.keymap import list_tab_bindings
 from lazysnake.ui.modals import InputScreen
-from lazysnake.ui.paged import PagedList
+from lazysnake.ui.paged import RangeList
 
 
 @dataclass(frozen=True)
@@ -24,7 +24,9 @@ class RemoteChoice:
     remote: Remote | None = None
 
 
-class _Remotes(PagedList[Remote]):
+class _Remotes(RangeList[Remote]):
+    BINDINGS: ClassVar[list[BindingType]] = RangeList.RANGE_BINDINGS
+
     def render_item(self, row: Remote) -> ListItem:
         return ListItem(Label(Text.assemble((row.name + "  ", "bold cyan"), row.label)))
 
@@ -94,6 +96,8 @@ class RemotesScreen(ModalScreen[RemoteChoice]):
         return row if isinstance(row, Remote) else None
 
     def action_copy_name(self) -> None:
+        if self.view.copy_rows(lambda row: row.name):
+            return
         if remote := self.selected:
             self.app.copy_to_clipboard(remote.name)
             self.notify("Copied remote name")

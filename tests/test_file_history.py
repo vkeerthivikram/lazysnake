@@ -134,3 +134,23 @@ async def test_staged_rename_and_uncommitted_blame(repo, eventually, monkeypatch
         await pilot.press("[")
         await eventually(lambda: app.screen.selected.content == "initial")
     assert repo.git("status", "--porcelain") == before
+
+
+async def test_history_page_search_and_range_copy(repo, eventually):
+    repo.write("README.md", "second\n")
+    repo.commit_all("unique subject")
+    repo.write("README.md", "third\n")
+    repo.commit_all("last")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: len(app.commits) == 3)
+        screen = FileHistoryScreen(app.git, "README.md")
+        app.push_screen(screen)
+        await eventually(lambda: len(screen.entries) == 3)
+        await pilot.press("/", *"unique", "enter")
+        await eventually(lambda: screen.table.cursor_row == 1)
+        await pilot.press("alt+z", "up", "y")
+        await eventually(lambda: app.clipboard == "\n".join(c.sha for c in app.commits[:2]))
+        assert screen.range_label.display
+        await pilot.press("alt+z")
+        await eventually(lambda: not screen.range_label.display)

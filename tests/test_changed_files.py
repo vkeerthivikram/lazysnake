@@ -258,3 +258,20 @@ async def test_open_confirmed_document_and_reject_late_replacement(
         await eventually(lambda: app.screen is screen)
         await app.workers.wait_for_complete()
         assert len(opened) == 1
+
+
+async def test_file_range_marks_visible_rows_and_resets_on_filter(repo, eventually):
+    for name in ("aaa", "bbb", "ccc"):
+        repo.write(name, name + "\n")
+    repo.commit_all("files")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        screen = await _browser(app, pilot, eventually)
+        await pilot.press("shift+down", "shift+down", "shift+up", "y")
+        await eventually(lambda: app.clipboard == "aaa\nbbb")
+        await pilot.press("space")
+        await eventually(lambda: len(screen.marked) == 2)
+        await pilot.press("/", "b", "enter")
+        await eventually(lambda: screen.table.row_count == 1)
+        assert screen.range_start is None
+        assert [row.path for row in screen.marked] == ["bbb"]

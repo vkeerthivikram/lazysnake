@@ -103,3 +103,5 @@ ConfirmScreen > Vertical {
 #commit-msg { height: 1fr; }
 #commit-length { height: 1; }
 #commit-label { padding-bottom: 1; }
+RangeList ListItem.range-row { background: $accent 25%; }
+RangeList ListItem.range-row.-highlight { background: $accent 55%; }

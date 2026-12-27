@@ -183,6 +183,7 @@ class RefHistoryScreen(PatchScreen):
             for c in self.commits
             if any(needle in s.casefold() for s in (c.sha, c.author, c.subject, c.refs))
         ]
+        self.clear_range()
         self.table.clear()
         for commit in self.matches:
             self.table.add_row(
@@ -279,8 +280,11 @@ class RefHistoryScreen(PatchScreen):
         if operation == "details":
             self.app.request_commit_details(commit, [(c.sha, c.subject) for c in self.matches])
         elif operation in ("copy", "short"):
-            self.app.copy_to_clipboard(commit.sha if operation == "copy" else commit.short_sha)
-            self.notify(f"Copied {commit.short_sha}")
+            values = [self.matches[i] for i in self.selected_rows()]
+            self.app.copy_to_clipboard(
+                "\n".join(c.sha if operation == "copy" else c.short_sha for c in values)
+            )
+            self.notify(f"Copied {len(values)} commit IDs")
         elif operation == "pick":
             self.app.toggle_cherry_pick(commit)
         elif operation == "base":

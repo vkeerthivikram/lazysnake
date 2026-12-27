@@ -16,6 +16,8 @@ from textual.binding import Binding
 
 _LIST_SCROLL = {"pan_left": "H", "pan_right": "L"}
 
+_LIST_RANGE = {"toggle_range": "alt+z", "range_up": "shift+up", "range_down": "shift+down"}
+
 # panel_id -> action_id -> key
 DEFAULT_KEYS: dict[str, dict[str, str]] = {
     "global": {
@@ -115,6 +117,7 @@ DEFAULT_KEYS: dict[str, dict[str, str]] = {
     },
     "branches": {
         **_LIST_SCROLL,
+        **_LIST_RANGE,
         "checkout": "space",
         "checkout_by_name": "c",
         "checkout_previous": "-",
@@ -149,6 +152,7 @@ DEFAULT_KEYS: dict[str, dict[str, str]] = {
     },
     "commits": {
         **_LIST_SCROLL,
+        **_LIST_RANGE,
         "checkout_commit": "space",
         "cherry_pick": "C",
         "toggle_pick": "y",
@@ -191,6 +195,7 @@ DEFAULT_KEYS: dict[str, dict[str, str]] = {
     },
     "stash": {
         **_LIST_SCROLL,
+        **_LIST_RANGE,
         "apply_stash": "space",
         "stash_files": "enter",
         "copy_stash": "y",
@@ -207,6 +212,7 @@ DEFAULT_KEYS: dict[str, dict[str, str]] = {
     },
     "tags": {
         **_LIST_SCROLL,
+        **_LIST_RANGE,
         "checkout_tag": "space",
         "push_tag": "P",
         "tag_history": "h",

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 from rich.style import Style
 from rich.text import Text
-from textual import work
+from textual import on, work
 from textual.app import ComposeResult
 from textual.binding import BindingType
 from textual.containers import Vertical
@@ -153,6 +153,9 @@ class PatchScreen(ModalScreen[None]):
 
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "dismiss", "Back"),
+        ("alt+z", "range_toggle", "Toggle range"),
+        ("shift+down", "range_step(1)", "Extend down"),
+        ("shift+up", "range_step(-1)", "Extend up"),
     ]
     DEFAULT_CSS = """
     PatchScreen { align: center middle; }
@@ -173,17 +176,54 @@ class PatchScreen(ModalScreen[None]):
         self.table = DataTable[Text](id="history-rows", cursor_type="row")
         self.patch = HistoryPatch(id="history-patch", auto_scroll=False)
         self.info = Label("Loading…")
+        self.range_start: int | None = None
+        self.range_label = Label()
+        self.range_label.display = False
 
     def compose(self) -> ComposeResult:
         with Vertical(id="history-box") as box:
             box.border_title = Text(self.heading)
             yield self.info
+            yield self.range_label
             yield self.table
             yield self.patch
             yield Label(f"Tab diff   {self.hint}   Esc back", markup=False)
 
     def on_data_table_row_selected(self) -> None:
         self.patch.focus()
+
+    def selected_rows(self) -> range:
+        cursor = self.table.cursor_row
+        start = self.range_start if self.range_start is not None else cursor
+        return range(min(cursor, start), max(cursor, start) + 1)
+
+    def clear_range(self) -> None:
+        self.range_start = None
+        self.range_label.display = False
+
+    def action_range_toggle(self) -> None:
+        if self.range_start is not None:
+            self.clear_range()
+        elif self.table.has_focus and self.table.row_count:
+            self.range_start = self.table.cursor_row
+            self._range_caption()
+
+    def action_range_step(self, step: int) -> None:
+        if not self.table.has_focus or not self.table.row_count:
+            return
+        if self.range_start is None:
+            self.range_start = self.table.cursor_row
+        self.table.move_cursor(
+            row=max(0, min(self.table.row_count - 1, self.table.cursor_row + step))
+        )
+        self._range_caption()
+
+    @on(DataTable.RowHighlighted)
+    def _range_caption(self) -> None:
+        if self.range_start is not None:
+            rows = self.selected_rows()
+            self.range_label.update(f"Copy rows {rows.start + 1}-{rows.stop} · Alt+Z clear")
+            self.range_label.display = True
 
     async def show_patch(self, raw: str, truncated: bool, *, max_files: int = 1) -> list[FileDiff]:
         files = await asyncio.to_thread(
@@ -215,6 +255,7 @@ class HistoryScreen(PatchScreen):
     ) -> None:
         self.entries = entries
         self.info.update(Text(caption, style="dim"))
+        self.clear_range()
         self.table.clear(columns=True)
         self.table.add_column(left, width=6 if left == "Line" else 10)
         self.table.add_column("Commit", width=8)
@@ -302,12 +343,17 @@ class HistoryScreen(PatchScreen):
         if entry.sha is None:
             self.notify("This line has not been committed.")
             return
-        self.app.copy_to_clipboard(entry.sha)
-        self.notify(f"Copied {entry.sha[:8]}")
+        shas = [self.entries[i].sha for i in self.selected_rows()]
+        if None in shas:
+            self.notify("Range includes an uncommitted line.", severity="warning")
+            return
+        self.app.copy_to_clipboard("\n".join(sha for sha in shas if sha))
+        self.notify(f"Copied {len(shas)} commit IDs")
 
 
 class FileHistoryScreen(HistoryScreen):
     BINDINGS: ClassVar[list[BindingType]] = [
+        ("/", "find", "Find in current history page"),
         ("b", "blame_revision", "Blame revision"),
         ("[", "page(-1)", "Previous lines"),
         ("]", "page(1)", "Next lines"),
@@ -373,6 +419,33 @@ class FileHistoryScreen(HistoryScreen):
             self._load(self.start + len(self.entries))
         elif delta < 0 and self.start > 1:
             self._load(max(1, self.start - BLAME_PAGE))
+
+    def action_find(self) -> None:
+        from lazysnake.ui.modals import InputScreen
+
+        def find(query: str | None) -> None:
+            if not query:
+                return
+            needle = query.casefold()
+            for offset in range(1, len(self.entries) + 1):
+                i = (self.table.cursor_row + offset) % len(self.entries)
+                entry = self.entries[i]
+                if isinstance(entry, FileRevision) and any(
+                    needle in value.casefold()
+                    for value in (
+                        entry.content,
+                        entry.subject,
+                        entry.author,
+                        entry.sha or "",
+                        entry.path,
+                        entry.date,
+                    )
+                ):
+                    self.table.move_cursor(row=i)
+                    return
+            self.notify("No match on this page.")
+
+        self.app.push_screen(InputScreen("Find on current page"), find)
 
     def action_blame_revision(self) -> None:
         entry = self.selected

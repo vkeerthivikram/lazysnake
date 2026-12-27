@@ -36,7 +36,7 @@ from lazysnake.ui.file_tree import (
     parents,
     tree_rows,
 )
-from lazysnake.ui.paged import PagedList, PageNavigation
+from lazysnake.ui.paged import PagedList, PageNavigation, RangeList
 
 if TYPE_CHECKING:
     from lazysnake.git.history import FileRevision
@@ -715,7 +715,7 @@ class BranchItem(_TextItem):
 _Ref = TypeVar("_Ref", Branch, StashEntry, Tag)
 
 
-class RefPanel(PagedList[_Ref]):
+class RefPanel(RangeList[_Ref]):
     """Keep filter state independent of the data replaced by each refresh."""
 
     def __init__(self, *, id: str, title: str) -> None:
@@ -772,6 +772,7 @@ class BranchesPanel(RefPanel[Branch]):
 
     ACTIONS: ClassVar[list[tuple[str, str]]] = [
         *PagedList.PAN_ACTIONS,
+        *RangeList.RANGE_ACTIONS,
         ("checkout", "checkout"),
         ("checkout_by_name", "checkout branch by name"),
         ("checkout_previous", "switch to previous branch"),
@@ -932,6 +933,8 @@ class BranchesPanel(RefPanel[Branch]):
             self.app.request_create_branch(item.branch.sha)
 
     def action_copy_branch(self) -> None:
+        if self.copy_rows(lambda row: row.name):
+            return
         if item := self.selected_item:
             self.app.copy_to_clipboard(item.branch.name)
             self.app.notify(f"Copied {item.branch.name}")
@@ -1000,7 +1003,7 @@ class CommitItem(_TextItem):
 
 
 @bind("commits", DEFAULT_KEYMAP)
-class CommitsPanel(PagedList[GraphCommit]):
+class CommitsPanel(RangeList[GraphCommit]):
     """Panel 3: commit log with git-rendered graph lanes."""
 
     DEFAULT_CSS = "CommitsPanel CommitItem.marked { border-left: thick $accent; }"
@@ -1016,6 +1019,7 @@ class CommitsPanel(PagedList[GraphCommit]):
 
     ACTIONS: ClassVar[list[tuple[str, str]]] = [
         *PagedList.PAN_ACTIONS,
+        *RangeList.RANGE_ACTIONS,
         ("checkout_commit", "checkout (detached)"),
         ("cherry_pick", "cherry-pick"),
         ("toggle_pick", "toggle commit in patch / cherry-pick list"),
@@ -1233,6 +1237,8 @@ class CommitsPanel(PagedList[GraphCommit]):
             self.app.move_commit(item.commit, "move-down")
 
     def action_copy_sha(self) -> None:
+        if self.copy_rows(lambda row: row.commit.sha):
+            return
         item = self.selected_item
         if item is not None:
             self.app.copy_to_clipboard(item.commit.sha)
@@ -1307,6 +1313,7 @@ class StashPanel(RefPanel[StashEntry]):
 
     ACTIONS: ClassVar[list[tuple[str, str]]] = [
         *PagedList.PAN_ACTIONS,
+        *RangeList.RANGE_ACTIONS,
         ("apply_stash", "apply"),
         ("stash_files", "view files in stash"),
         ("copy_stash", "copy stash ref"),
@@ -1352,6 +1359,8 @@ class StashPanel(RefPanel[StashEntry]):
             self.app.show_stash_files(item.entry)
 
     def action_copy_stash(self) -> None:
+        if self.copy_rows(lambda row: row.name):
+            return
         if item := self.selected_item:
             self.app.copy_to_clipboard(item.entry.name)
             self.app.notify(f"Copied {item.entry.name}")
@@ -1414,6 +1423,7 @@ class TagsPanel(RefPanel[Tag]):
 
     ACTIONS: ClassVar[list[tuple[str, str]]] = [
         *PagedList.PAN_ACTIONS,
+        *RangeList.RANGE_ACTIONS,
         ("checkout_tag", "checkout (detached)"),
         ("push_tag", "push selected tag"),
         ("tag_history", "show commits at tag"),
@@ -1497,6 +1507,8 @@ class TagsPanel(RefPanel[Tag]):
             self.app.request_create_branch(item.tag.sha)
 
     def action_copy_tag(self) -> None:
+        if self.copy_rows(lambda row: row.name):
+            return
         if item := self.selected_item:
             self.app.copy_to_clipboard(item.tag.name)
             self.app.notify(f"Copied {item.tag.name}")

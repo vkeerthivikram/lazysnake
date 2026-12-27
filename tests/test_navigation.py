@@ -227,3 +227,28 @@ async def test_unborn_repository_without_identity(tmp_path, monkeypatch, eventua
         await eventually(lambda: len(app.snapshot.untracked_files) == 1)
         assert await git.run("ls-files") == ""
         assert (tmp_path / "new.txt").read_text() == "untouched\n"
+
+
+async def test_ranges_cross_pages_shrink_and_reset_on_filter(repo, eventually):
+    repo.git("branch", "alpha")
+    repo.git("branch", "beta")
+    repo.git("commit", "--allow-empty", "-m", "middle")
+    repo.git("commit", "--allow-empty", "-m", "latest")
+    app = LazysnakeApp(Git(repo.root))
+    app.commits_panel.page_size = 2
+    async with app.run_test() as pilot:
+        await eventually(lambda: len(app.commits) == 3)
+        await pilot.press("3", "alt+z", "down", "down", "Y")
+        await eventually(lambda: app.clipboard == "\n".join(c.sha for c in app.commits))
+        assert app.commits_panel.page_start == 2
+        await pilot.press("shift+up", "Y")
+        await eventually(lambda: app.clipboard == "\n".join(c.sha for c in app.commits[:2]))
+        await pilot.press("/", *"latest", "enter")
+        await eventually(lambda: len(app.commits_panel.rows) == 1)
+        assert app.commits_panel.range_anchor is None
+        await pilot.press("2", "shift+down", "y")
+        await eventually(lambda: len(app.clipboard.splitlines()) == 2 and "alpha" in app.clipboard)
+        assert len(app.branches_panel.query(".range-row")) == 2
+        await pilot.press("alt+z", "y")
+        await eventually(lambda: app.clipboard == app.branches_panel.selected_item.branch.name)
+        assert not app._undo_stack

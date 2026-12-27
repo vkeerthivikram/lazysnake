@@ -118,6 +118,7 @@ class ComparisonScreen(PatchScreen):
         self.changes = []
         self._rows.clear()
         self.marked.clear()
+        self.clear_range()
         self.table.clear()
         self.patch.clear()
         self.patch.border_title = ""
@@ -153,6 +154,7 @@ class ComparisonScreen(PatchScreen):
         if not self.comparison:
             return
         needle = self.filter_text.casefold()
+        self.clear_range()
         self.table.clear()
         self._rows.clear()
         seen: set[str] = set()
@@ -258,8 +260,7 @@ class ComparisonScreen(PatchScreen):
 
     def action_mark_file(self) -> None:
         if row := self.selected:
-            index = self.table.cursor_row
-            self._mark(range(index, index + 1), row not in self.marked)
+            self._mark(self.selected_rows(), row not in self.marked)
 
     def action_mark_all(self) -> None:
         if self.truncated:
@@ -424,9 +425,11 @@ class ComparisonScreen(PatchScreen):
         self.app.open_in_editor(path)
 
     def action_copy_path(self) -> None:
-        if row := self.selected:
-            self.app.copy_to_clipboard(row.path)
-            self.notify("Copied file path")
+        rows = [self._rows[i] for i in self.selected_rows() if i < len(self._rows)]
+        paths = [row.path for row in rows if isinstance(row, Change)]
+        if paths:
+            self.app.copy_to_clipboard("\n".join(paths))
+            self.notify(f"Copied {len(paths)} paths")
 
     def action_copy_object(self) -> None:
         if self.comparison and (row := self.selected):
