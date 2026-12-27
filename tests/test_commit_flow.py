@@ -128,7 +128,7 @@ async def test_bypass_two_hooks_is_confirmed_and_bound_to_reviewed_index(repo, e
                 stage_readme(repo, "replacement\n")
             await pilot.press(decision)
             await eventually(lambda: app.files_panel.has_focus)
-        await app.workers.wait_for_complete()
+        await app.workers.wait_for_complete(w for w in app.workers if w.group == "action")
         if restage:
             assert repo.git("rev-parse", "HEAD").strip() == tip
             assert repo.git("show", ":README.md") == "replacement\n"
