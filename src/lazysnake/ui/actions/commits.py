@@ -87,6 +87,10 @@ class CommitsActions:
         options = self.log_options
         if choice.action == "clear":
             self._set_log_options(LogOptions())
+        elif choice.action == "graph":
+            self._set_log_options(replace(options, hide_graph=not options.hide_graph))
+        elif choice.action == "order":
+            self._set_log_options(replace(options, date_order=not options.date_order))
         elif choice.action == "first_parent":
             self._set_log_options(replace(options, first_parent=not options.first_parent))
         elif choice.action == "branches":

@@ -34,7 +34,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | [Commit files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L61-L76) | 16 | 61-62, 64, 66-69, 71-76 | 63, 65, 70 | — |
 | [Commit message](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L82-L87) | 6 | 82-87 | — | — |
 | [Commit summary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L93-L94) | 2 | 93-94 | — | — |
-| [Commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L100-L139) | 40 | 100-121, 124-139 | 122-123 | — |
+| [Commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L100-L139) | 40 | 100-122, 124-139 | 123 | — |
 | [Confirmation panel](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L145-L147) | 3 | 145-147 | — | — |
 | [Files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L153-L182) | 30 | 153-162, 164-182 | 163 | — |
 | [Input prompt](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L188-L189) | 2 | 188-189 | — | — |
@@ -52,7 +52,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | [Submodules](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L423-L431) | 9 | 423-431 | — | — |
 | [Tags](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L437-L449) | 13 | 437-449 | — | — |
 | [Worktrees](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L455-L460) | 6 | 455-460 | — | — |
-| **Total** | 342 | 318 | 24 | 0 |
+| **Total** | 342 | 319 | 23 | 0 |
 
 ## Local behavior and evidence
 
@@ -197,8 +197,8 @@ Code [comparison](../src/lazysnake/ui/comparison.py),
 **Commits.** The todo editor covers pick, edit, squash, fixup, reword and reorder for
 linear history. `f` creates a fixup and `Alt+F` folds a commit into its parent. Reset,
 bisect, tag and linked worktree actions use selected commits. Alt+Left and Alt+Right
-revisit panel selections. `l` changes graph scope and filters with fewer display
-options. `y` marks individual picks, `Alt+Y` selects commits unique to this branch, `c`
+revisit panel selections. `l` changes graph scope and filters. Use `g` to hide or show lanes and
+`o` for date or topological ordering. `y` marks individual picks, `Alt+Y` selects commits unique to this branch, `c`
 reviews and `x` clears. `Alt+M` moves a linear suffix to a new branch. The move checks
 local remote-tracking refs without fetching. Use `Ctrl+B` to replay onto a local
 branch or leave the base blank to stack. `Ctrl+G` toggles between the selected

@@ -19,6 +19,8 @@ class LogOptions:
     path: str = ""
     refs: tuple[str, ...] = ()
     local_only: bool = False
+    hide_graph: bool = False
+    date_order: bool = False
 
     def is_exclusion(self, ref: str) -> bool:
         """An explicit ref hides a branch only if the current scope already includes it."""
@@ -71,6 +73,10 @@ class LogOptions:
 
     def label(self) -> str:
         parts: list[str] = []
+        if self.hide_graph:
+            parts.append("no graph")
+        if self.date_order:
+            parts.append("date order")
         if self.branches:
             parts.append("local branches" if self.local_only else "all branches")
         for ref in self.refs:

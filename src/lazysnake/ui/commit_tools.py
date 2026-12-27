@@ -174,7 +174,7 @@ class LogScreen(ModalScreen[LogChoice]):
         border: round $accent; background: $surface;
     }
     """
-    actions = ("branches", "first_parent", "author", "path", "clear")
+    actions = ("branches", "first_parent", "author", "path", "clear", "graph", "order")
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "dismiss", "Back"),
         ("b", "choose(0)", "Branches"),
@@ -182,6 +182,8 @@ class LogScreen(ModalScreen[LogChoice]):
         ("a", "choose(2)", "Author"),
         ("p", "choose(3)", "Path"),
         ("x", "choose(4)", "Clear"),
+        ("g", "choose(5)", "Graph"),
+        ("o", "choose(6)", "Order"),
     ]
 
     def __init__(self, current: LogOptions) -> None:
@@ -196,6 +198,8 @@ class LogScreen(ModalScreen[LogChoice]):
             Text(f"a  Author  {opts.author or '(any)'}"),
             Text(f"p  File or directory  {opts.path or '(any)'}"),
             "x  Clear log options",
+            "g  Show graph" if opts.hide_graph else "g  Hide graph",
+            "o  Topological order" if opts.date_order else "o  Date order (children first)",
         )
         choices.border_title = "Commit log"
         yield choices

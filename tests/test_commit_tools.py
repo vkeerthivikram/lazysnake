@@ -347,3 +347,27 @@ async def test_hover_message_preserves_source_selection(repo, eventually):
         await pilot.press("u")
         await eventually(lambda: app.screen is app.default_screen)
         assert app.commits_panel.index == 0
+
+
+async def test_log_order_and_graph_follow_git(repo, eventually):
+    _feature(repo)
+    repo.git("switch", "main")
+    repo.write("local", "local\n")
+    repo.commit_all("local")
+    repo.git("merge", "--no-ff", "topic", "-m", "merge topic")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: len(app.graph) == 6)
+        assert any(row.lanes for row in app.graph)
+        await pilot.press("3", "l", "g")
+        await eventually(lambda: app.graph and all(not row.lanes for row in app.graph))
+        await pilot.press("l", "o")
+        await eventually(lambda: "date order" in app.commits_panel.border_title)
+        assert [c.sha for c in app.commits] == repo.git(
+            "log", "--date-order", "--format=%H"
+        ).splitlines()
+        await pilot.press("l", "g")
+        await eventually(lambda: any(row.lanes for row in app.graph))
+        assert app.log_options.date_order
+        await pilot.press("l", "x")
+        await eventually(lambda: app.log_options == LogOptions())

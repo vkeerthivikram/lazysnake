@@ -466,7 +466,8 @@ class LazysnakeApp(
         if self.snapshot.oid or options.branches or options.refs:
             data = await self.git.run(
                 "log",
-                "--graph",
+                *([] if options.hide_graph else ["--graph"]),
+                "--date-order" if options.date_order else "--topo-order",
                 "--no-color",
                 "--no-show-signature",
                 f"--pretty=format:{GRAPH_FORMAT}",
