@@ -15,7 +15,6 @@ from typing import TYPE_CHECKING
 from textual.worker import WorkerCancelled
 
 from lazysnake.git.diff import FileDiff, LineKind
-from lazysnake.git.grep import grep
 from lazysnake.git.runner import GitError
 from lazysnake.staging import line_patch
 from lazysnake.ui.actions.views import read_file_diff
@@ -116,6 +115,7 @@ class SearchActions:
         )
 
     async def _grep_flow(self, term: str, *, cached: bool = False) -> None:
+        from lazysnake.git.grep import grep
         from lazysnake.ui.modals import MAX_GREP_MATCHES, GrepScreen
 
         try:
@@ -136,6 +136,7 @@ class SearchActions:
         self.run_worker(self._jump_worker(sel), group="jump")
 
     async def _jump_worker(self, sel: GrepMatch) -> None:
+        from lazysnake.git.grep import grep
         from lazysnake.ui.preview import GrepPreviewScreen
 
         await self._refreshed(force=False)

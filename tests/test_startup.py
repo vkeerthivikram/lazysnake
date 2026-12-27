@@ -177,6 +177,9 @@ from lazysnake.ui.app import LazysnakeApp
 screens = {"modals", "diff_tools", "patch_editor", "history", "comparison", "conflicts"}
 loaded = {name for name in screens if f"lazysnake.ui.{name}" in sys.modules}
 assert not loaded, loaded
+tools = {"bisect", "flow", "conflicts", "difftool", "grep"}
+loaded = {name for name in tools if f"lazysnake.git.{name}" in sys.modules}
+assert not loaded, loaded
 """,
         ],
         cwd=tmp_path,

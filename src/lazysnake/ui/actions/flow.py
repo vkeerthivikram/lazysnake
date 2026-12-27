@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 
 from textual import work
 
-from lazysnake.git.flow import FlowConfig, FlowPlan
 from lazysnake.git.models import RepoSnapshot
 from lazysnake.git.runner import GitError
 
@@ -18,6 +17,7 @@ if TYPE_CHECKING:
     from typing import Any
 
     from lazysnake.git.branch import Branch
+    from lazysnake.git.flow import FlowPlan
     from lazysnake.git.runner import Git
 
 
@@ -34,6 +34,7 @@ class FlowActions:
 
     @work(exclusive=True, group="action")
     async def request_git_flow(self, branch: Branch | None) -> None:
+        from lazysnake.git.flow import FlowConfig, FlowPlan
         from lazysnake.ui.flow import FlowChoice, FlowScreen
         from lazysnake.ui.modals import InputScreen
 

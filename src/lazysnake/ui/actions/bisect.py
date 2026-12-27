@@ -6,13 +6,13 @@ from typing import TYPE_CHECKING
 
 from textual import work
 
-from lazysnake.git.bisect import BisectState, bisect_state, verify_bisect_test
 from lazysnake.git.runner import GitError
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
 
+    from lazysnake.git.bisect import BisectState
     from lazysnake.git.models import RepoSnapshot
     from lazysnake.git.runner import Git
     from lazysnake.keymap import Keymap
@@ -33,6 +33,7 @@ class BisectActions:
 
     @work(exclusive=True, group="action")
     async def action_bisect_view(self) -> None:
+        from lazysnake.git.bisect import bisect_state
         from lazysnake.ui.bisect import BisectScreen
 
         while True:
@@ -55,6 +56,8 @@ class BisectActions:
 
     @work(exclusive=True, group="bisect-review")
     async def request_bisect_reset(self, reviewed: BisectState | None = None) -> None:
+        from lazysnake.git.bisect import bisect_state
+
         try:
             state = reviewed or await bisect_state(self.git)
         except GitError as err:
@@ -67,6 +70,8 @@ class BisectActions:
 
     @work(exclusive=True, group="action")
     async def bisect_reset(self, reviewed: BisectState | None = None) -> None:
+        from lazysnake.git.bisect import bisect_state
+
         async def validate() -> None:
             if reviewed is not None and reviewed != await bisect_state(self.git):
                 raise GitError(["bisect", "reset"], 1, "", "Bisect changed. Review it again.")
@@ -81,6 +86,8 @@ class BisectActions:
         )
 
     async def _mark_test(self, state: BisectState, verdict: str) -> None:
+        from lazysnake.git.bisect import verify_bisect_test
+
         if state.current is None or verdict not in ("good", "bad", "skip"):
             return
 

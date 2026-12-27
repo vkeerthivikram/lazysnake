@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 from textual import work
 
-from lazysnake.git.conflicts import check_conflicts, load_conflicts, replace_conflicts
 from lazysnake.git.runner import GitError
 
 if TYPE_CHECKING:
@@ -33,6 +32,7 @@ class ConflictActions:
 
     @work(exclusive=True, group="action")
     async def resolve_conflicts(self, entry: FileEntry, *, keep_both: bool = False) -> None:
+        from lazysnake.git.conflicts import load_conflicts
         from lazysnake.ui.conflicts import ConflictResult, ConflictScreen
 
         if not entry.unmerged:
@@ -58,6 +58,8 @@ class ConflictActions:
         await self._apply_resolution(result)
 
     async def _apply_resolution(self, result: ConflictResult, *, quick: bool = False) -> None:
+        from lazysnake.git.conflicts import check_conflicts, replace_conflicts
+
         file = result.file
         wrote = False
         async with self._file_write_lock:

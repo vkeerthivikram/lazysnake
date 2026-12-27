@@ -13,7 +13,6 @@ from lazysnake.git.comparison import (
     historical_patch,
     require_clean_path,
 )
-from lazysnake.git.difftool import DiffTool
 from lazysnake.git.runner import GitError
 from lazysnake.git.selection import check_worktree_patch, split_tip, verify_destination
 
@@ -24,6 +23,7 @@ if TYPE_CHECKING:
 
     from lazysnake.config import Config
     from lazysnake.git.branch import Branch
+    from lazysnake.git.difftool import DiffTool
     from lazysnake.git.log import Commit
     from lazysnake.git.models import RepoSnapshot
     from lazysnake.git.rewrite import Replacement
@@ -254,6 +254,8 @@ class HistoryActions:
         comparison: Comparison | None = None,
         old_path: str | None = None,
     ) -> None:
+        from lazysnake.git.difftool import DiffTool
+
         try:
             tool = await DiffTool.read(self.git)
         except GitError as err:
