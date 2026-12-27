@@ -62,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Skip stale untracked previews if a parent directory changes to a link
+  between status and navigation.
+
 - Recheck `.gitignore` before replacing it, preserve redo after a rejected
   write and finish recording undo when a cancelled write reaches disk.
 

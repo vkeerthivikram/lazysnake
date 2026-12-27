@@ -296,7 +296,7 @@ class MainViewMixin:
                 stop = Event()
                 try:
                     content, total_lines = await asyncio.to_thread(
-                        _read_untracked_preview, self.git.repo_root / entry.path, stop
+                        _read_untracked_preview, self.git.repo_root, entry.path, stop
                     )
                 except OSError:
                     content, total_lines = ["(unreadable or binary)"], 1
@@ -563,8 +563,19 @@ class MainViewMixin:
 MAX_UNTRACKED_LINE_CHARS = 4096
 
 
-def _read_untracked_preview(path: Path, stop: Event) -> tuple[list[str], int]:
+def _read_untracked_preview(root: Path, name: str, stop: Event) -> tuple[list[str], int]:
     """Retain bounded preview data while scanning for the exact file line count."""
+    # A status row can outlive its directory. Resolve the worktree root
+    # separately so a checkout opened through a link still works.
+    relative = Path(name)
+    if relative.anchor or not relative.parts or ".." in relative.parts:
+        return ["(unsafe path)"], 1
+    try:
+        path = root.resolve(strict=True) / relative
+        if path.parent.resolve(strict=True) != path.parent:
+            return ["(parent directory changed)"], 1
+    except RuntimeError:
+        return ["(unresolvable path)"], 1
     if path.is_symlink():
         return [f"→ {path.readlink()}"], 1
     if not path.is_file():

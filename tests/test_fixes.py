@@ -751,7 +751,7 @@ def test_untracked_line_count_beyond_retained_rows(tmp_path, tail):
 
     path = tmp_path / "lines"
     path.write_bytes(b"kept\n" * MAX_RENDER_LINES + tail)
-    lines, total = views_module._read_untracked_preview(path, Event())
+    lines, total = views_module._read_untracked_preview(tmp_path, path.name, Event())
     assert lines == ["kept"] * MAX_RENDER_LINES
     assert total == MAX_RENDER_LINES + len(tail.splitlines())
 
@@ -764,13 +764,13 @@ async def test_navigation_signals_cancelled_untracked_scan(repo, eventually, mon
     started, stopped = Event(), Event()
     original = views_module._read_untracked_preview
 
-    def scan(path, stop):
-        if path.name == "a":
+    def scan(root, name, stop):
+        if name == "a":
             started.set()
             if stop.wait(15):
                 stopped.set()
             return ["obsolete"], 1
-        return original(path, stop)
+        return original(root, name, stop)
 
     monkeypatch.setattr(views_module, "_read_untracked_preview", scan)
     app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
@@ -837,3 +837,44 @@ async def test_preview_scroll_reveals_last_row_and_clears_previous_styling(repo,
         view.show(diff_render_module.render_message("another preview"))
         await eventually(lambda: view.scroll_y == 0)
         assert next(iter(view.lines[0])).style == Style.parse(diff_render_module.NOTE)
+
+
+async def test_preview_skips_replaced_parent_after_status(repo, tmp_path_factory, eventually):
+    repo.write("a", "first file\n")
+    repo.write("b/file", "inside\n")
+    outside = tmp_path_factory.mktemp("elsewhere")
+    (outside / "file").write_bytes(b"unrelated content\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test() as pilot:
+        await eventually(lambda: "first file" in _log_text(app.main_view) and not app.workers)
+        folder = repo.root / "b"
+        folder.rename(repo.root / "moved")
+        try:
+            folder.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            pytest.skip("Directory symlinks unavailable")
+        await pilot.press("j")
+        await eventually(lambda: "new file: b/file" in _log_text(app.main_view))
+        assert "unrelated content" not in _log_text(app.main_view)
+        assert "parent directory changed" in _log_text(app.main_view)
+
+
+def test_preview_accepts_linked_checkout_and_shows_leaf_link_only(tmp_path):
+    from threading import Event
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "file").write_bytes(b"local\n")
+    other = tmp_path / "outside"
+    other.write_bytes(b"unrelated\n")
+    checkout = tmp_path / "checkout"
+    try:
+        checkout.symlink_to(root, target_is_directory=True)
+        (root / "link").symlink_to(other)
+    except (OSError, NotImplementedError):
+        pytest.skip("Symlinks unavailable")
+    read = views_module._read_untracked_preview
+    assert read(checkout, "file", Event()) == (["local"], 1)
+    assert read(checkout, "link", Event()) == ([f"→ {(root / 'link').readlink()}"], 1)
+    for invalid in ("", "../outside", str(other)):
+        assert read(checkout, invalid, Event()) == (["(unsafe path)"], 1)

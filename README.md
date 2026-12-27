@@ -402,6 +402,8 @@ see them immediately. For large histories, adjust `log_limit`.
 
 Search displays up to 200 matches, comparisons up to 1,000 paths, and
 interactive diffs up to 2,000 rows. Byte caps may trim large previews sooner.
+An untracked link shows its destination text. Previews skip paths whose
+parent directory now resolves through a link inside the checkout.
 Partial staging requires complete hunks. Selected-file patches are limited
 to 8 MiB and regular files. Use Git directly for changes outside these limits.
 
