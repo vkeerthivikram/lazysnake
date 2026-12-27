@@ -314,7 +314,11 @@ blocks the action. For ordinary file, hunk and line staging and unstaging, LazyS
 keeps the before and after index in memory under the Git writer lock. Undo
 checks HEAD and staged entries, preserving later working-file edits. Nonstandard
 and large indexes and conflicts use the full checkpoint path. Check the prompt
-before confirming. A full restore can overwrite edits made after the checkpoint.
+before confirming. A full checkpoint records the resulting repository state again
+under the writer lock. Undo and redo refuse a changed HEAD, tree, stash, ref set
+or operation state and check for ignored paths that a reset could overwrite.
+This adds work to full snapshots. It cannot lock out another program writing
+during the operation. Avoid concurrent writers and keep backups of ignored files.
 
 Full checkpoints include HEAD, ref tips, the exact index
 (including conflict stages), merge and rebase state, non-ignored worktree

@@ -70,6 +70,7 @@ class CommitsActions:
         mutate: Callable[..., Any]
         confirm: Callable[..., Any]
         _checkpoint: Callable[..., Any]
+        _seal_checkpoint: Callable[..., Any]
         _notify_error: Callable[..., Any]
         refresh_state: Callable[..., Any]
         _refreshed: Callable[..., Any]
@@ -281,13 +282,16 @@ class CommitsActions:
     ) -> None:
         # The sequence editor invokes git outside run_git. Hold the same
         # lock from capture until the rebase subprocess has been reaped.
+        checkpoint = None
+
         async def prepare() -> None:
+            nonlocal checkpoint
             from lazysnake.git.selection import verify_destination
 
             if reviewed:
                 await verify_destination(self.git, reviewed, clean=False)
             try:
-                await self._checkpoint()
+                snap = await self._checkpoint()
             except GitError as err:
                 self.command_log.write_command(
                     "checkpoint (snapshot failed; action blocked)", ok=False, detail=str(err)[:300]
@@ -296,10 +300,16 @@ class CommitsActions:
             if reviewed:
                 await verify_destination(self.git, reviewed, clean=False)
 
+            checkpoint = snap
+
         async with self._git_lock:
-            await rebase_with_ops(
-                self.git, base, ops, message=message, order=order, prepare=prepare
-            )
+            try:
+                await rebase_with_ops(
+                    self.git, base, ops, message=message, order=order, prepare=prepare
+                )
+            finally:
+                if checkpoint is not None:
+                    await self._seal_checkpoint(checkpoint)
 
     async def _rebase_failure(self, action: str, err: GitError) -> None:
         self._notify_error(action, err)
@@ -561,6 +571,7 @@ class CommitsActions:
                 plan.base,
                 prepare=lambda: plan.check(self.git, switched=True),
                 checkpoint=False,
+                continuation=True,
                 refresh_on_error=True,
                 conflict_hint="Source unchanged. Finish or abort any paused replay.",
             )
@@ -578,6 +589,7 @@ class CommitsActions:
                 input=plan.transaction(replayed),
                 finish_move=MovedBranches(plan, replayed or plan.tip),
                 checkpoint=False,
+                continuation=True,
                 prepare=lambda: plan.check(self.git, switched=True, replayed=replayed),
                 success=f"Moved {plan.count} commit(s) to {plan.target}",
                 refresh_on_error=True,

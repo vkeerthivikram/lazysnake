@@ -83,6 +83,7 @@ class FilesActions:
         run_git: Callable[..., Any]
         mutate: Callable[..., Any]
         _checkpoint: Callable[..., Any]
+        _seal_checkpoint: Callable[..., Any]
         resolve_conflicts: Callable[..., Worker[None]]
         _file_write_lock: asyncio.Lock
         _git_lock: asyncio.Lock
@@ -380,7 +381,9 @@ class FilesActions:
         # kept explicit rather than folded into two mutate() calls.
         try:
             await self.run_git("checkout", flag, "--", f":(literal){entry.path}")
-            await self.run_git("add", "--", f":(literal){entry.path}", checkpoint=False)
+            await self.run_git(
+                "add", "--", f":(literal){entry.path}", checkpoint=False, continuation=True
+            )
         except GitError as err:
             self._notify_error(f"resolve ({side})", err)
             return
@@ -464,7 +467,7 @@ class FilesActions:
         try:
             async with self._file_write_lock, self._git_lock:
                 existed, existing = await asyncio.to_thread(_read_optional_text, gitignore)
-                await self._checkpoint(remove_paths=() if existed else (".gitignore",))
+                checkpoint = await self._checkpoint(remove_paths=() if existed else (".gitignore",))
                 content = (
                     existing
                     + ("" if existing.endswith("\n") or not existing else "\n")
@@ -472,6 +475,7 @@ class FilesActions:
                     + "\n"
                 )
                 await _atomic_write_async(gitignore, content)
+                await self._seal_checkpoint(checkpoint)
         except GitError as err:
             self._notify_error("ignore", err)
             return

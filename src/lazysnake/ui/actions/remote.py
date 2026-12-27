@@ -52,6 +52,7 @@ class RemoteActions:
         mutate: Callable[..., Any]
         run_worker: Callable[..., Any]
         _checkpoint: Callable[..., Any]
+        _seal_checkpoint: Callable[..., Any]
         _remote_for: Callable[..., Any]
         refresh_state: Callable[..., Any]
         _refreshed: Callable[..., Any]
@@ -389,14 +390,17 @@ class RemoteActions:
                         list(args), 1, "", "Branch or commit changed. Review the current tip."
                     )
                 self.command_log.write_output(f"▸ {display}")
-                code, _combined = await self.git.run_streaming(
-                    *args,
-                    capture_output=False,
-                    max_line_bytes=4096,
-                    on_line=lambda text, is_err: self.command_log.write_output(
-                        text, is_stderr=is_err
-                    ),
-                )
+                try:
+                    code, _combined = await self.git.run_streaming(
+                        *args,
+                        capture_output=False,
+                        max_line_bytes=4096,
+                        on_line=lambda text, is_err: self.command_log.write_output(
+                            text, is_stderr=is_err
+                        ),
+                    )
+                finally:
+                    await self._seal_checkpoint(snapshot)
         except GitError as err:
             self.command_log.write_command(display, ok=False, detail=str(err)[:500])
             return err.returncode or 1

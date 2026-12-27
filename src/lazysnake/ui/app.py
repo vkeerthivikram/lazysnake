@@ -535,6 +535,7 @@ class LazysnakeApp(
         index_only: bool = False,
         ref_change: StashRename | UpstreamUpdate | None = None,
         finish_move: MovedBranches | None = None,
+        continuation: bool = False,
         prepare: Callable[[], Awaitable[None]] | None = None,
         remove_paths: tuple[str, ...] = (),
         **kwargs: Any,
@@ -587,12 +588,21 @@ class LazysnakeApp(
                     if checkpoint and (prepare is not None or remove_paths)
                     else None
                 )
+                checkpoint_target = None
+                if continuation:
+                    last = self._undo_stack[-1] if self._undo_stack else None
+                    if checkpoint or not isinstance(last, Snapshot):
+                        raise GitError(list(args), 1, "", "Missing checkpoint for this operation.")
+                    await last.verify_current(
+                        self.git, await capture(self.git, self._last_snapshot_commit)
+                    )
+                    checkpoint_target = last
                 if checkpoint:
                     try:
                         if remove_paths:
-                            await self._checkpoint(remove_paths=remove_paths)
+                            checkpoint_target = await self._checkpoint(remove_paths=remove_paths)
                         else:
-                            await self._checkpoint()
+                            checkpoint_target = await self._checkpoint()
                     except GitError as err:
                         # Fail closed: the mutation must not run on an
                         # incomplete snapshot. Log the checkpoint failure
@@ -636,7 +646,11 @@ class LazysnakeApp(
                         )
                     move_snapshot = last
                 try:
-                    out: str = await self.git.run(*args, **kwargs)
+                    try:
+                        out: str = await self.git.run(*args, **kwargs)
+                    finally:
+                        if checkpoint_target:
+                            await self._seal_checkpoint(checkpoint_target)
                     if move_snapshot:
                         move_snapshot.move = finish_move
                 except GitError:
@@ -650,6 +664,19 @@ class LazysnakeApp(
             raise
         self.command_log.write_command(display, ok=True)
         return out
+
+    async def _seal_checkpoint(self, target: Snapshot) -> None:
+        """Bind full undo to the observed post-action state while holding the writer lock."""
+        target.expected = None
+        try:
+            after = await capture(self.git, self._last_snapshot_commit)
+        except (GitError, OSError) as err:
+            self.notify(
+                f"Could not verify the resulting state. Undo blocked: {err}", severity="error"
+            )
+            return
+        self._last_snapshot_commit = after.worktree_commit
+        target.expected = after.restore_key()
 
     async def _checkpoint(self, *, remove_paths: tuple[str, ...] = ()) -> Snapshot:
         """Snapshot full repo state before a mutating action; clears redo."""
@@ -684,6 +711,7 @@ class LazysnakeApp(
         index_only: bool = False,
         ref_change: StashRename | UpstreamUpdate | None = None,
         finish_move: MovedBranches | None = None,
+        continuation: bool = False,
     ) -> bool:
         """Run one mutating git command with the uniform worker tail.
 
@@ -702,6 +730,7 @@ class LazysnakeApp(
                 index_only=index_only,
                 ref_change=ref_change,
                 finish_move=finish_move,
+                continuation=continuation,
                 prepare=prepare,
                 remove_paths=remove_paths,
             )
@@ -998,7 +1027,7 @@ class LazysnakeApp(
         self.confirm(
             "Undo the last lazysnake action?\n"
             "Restores HEAD, index, worktree and stash state exactly —\n"
-            "uncommitted changes made since are lost.",
+            "blocked if the repository has changed since the action.",
             self.undo,
         )
 
@@ -1015,9 +1044,12 @@ class LazysnakeApp(
         # the poll timer's status refresh cannot collide mid-restore.
         async with self._git_lock:
             try:
+                if not self._undo_stack or self._undo_stack[-1] is not target:
+                    return
                 if target.move:
                     await target.move.check(self.git, redo=False)
                 current = await capture(self.git, self._last_snapshot_commit)
+                await target.verify_current(self.git, current)
                 current.move = target.move
             except GitError as err:
                 self._notify_error("undo checkpoint", err)
@@ -1025,6 +1057,7 @@ class LazysnakeApp(
             self._last_snapshot_commit = current.worktree_commit
             try:
                 await restore(self.git, target)
+                await self._seal_checkpoint(current)
             except asyncio.CancelledError:
                 rollback_error = await self._rollback_snapshot(current)
                 if rollback_error is None:
@@ -1083,12 +1116,15 @@ class LazysnakeApp(
         # Same lock discipline as undo: capture/restore write the index.
         async with self._git_lock:
             try:
+                if not self._redo_stack or self._redo_stack[-1][0] is not target:
+                    return
                 if any(os.path.lexists(self.git.repo_root / path) for path in created):
                     self.notify("Redo blocked. A file would be overwritten.", severity="error")
                     return
                 if target.move:
                     await target.move.check(self.git, redo=True)
                 current = await capture(self.git, self._last_snapshot_commit, remove_paths=created)
+                await target.verify_current(self.git, current)
                 current.move = target.move
             except GitError as err:
                 self._notify_error("redo checkpoint", err)
@@ -1098,6 +1134,7 @@ class LazysnakeApp(
                 await restore(self.git, target)
                 if target.move:
                     await target.move.finish_redo(self.git)
+                await self._seal_checkpoint(current)
             except asyncio.CancelledError:
                 rollback_error = await self._rollback_snapshot(current)
                 if rollback_error is None:

@@ -229,6 +229,7 @@ class StashActions:
             input=change.patch,
             prepare=verify_saved,
             checkpoint=False,
+            continuation=True,
             refresh_on_error=True,
             success="Stashed unstaged edits",
         )

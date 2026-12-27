@@ -73,6 +73,20 @@ class Snapshot:
     git_state: dict[str, bytes | None] = field(default_factory=dict)
     remove_paths: tuple[str, ...] = ()  # app-created untracked files owned by this action
     move: MovedBranches | None = None
+    expected: tuple[object, ...] | None = field(default=None, repr=False, compare=False)
+
+    def restore_key(self) -> tuple[object, ...]:
+        """Compare repository content, excluding action metadata and the snapshot chain."""
+        return self.content_key[:-2]
+
+    async def verify_current(self, git: Git, current: Snapshot) -> None:
+        if self.expected is None or current.restore_key() != self.expected:
+            raise _snapshot_error(
+                "restore",
+                "Repository changed. Undo or redo blocked to preserve later work.",
+            )
+
+        await _check_ignored_collisions(git, self)
 
     @property
     def content_key(self) -> tuple[object, ...]:
@@ -488,3 +502,57 @@ async def _restore_stashes(git: Git, wanted: StashList) -> None:
         have = have[:index] + have[index + 1 :]
     if extras and await read_stashes(git) != wanted:
         raise _snapshot_error("stash", "Could not restore the saved stash list.")
+
+
+async def _check_ignored_collisions(git: Git, target: Snapshot) -> None:
+    """Ignored files do not contribute to a worktree tree, but reset can delete them."""
+    from bisect import bisect_left
+    from unicodedata import normalize
+
+    def key(path: str) -> str:
+        return normalize("NFC", path).casefold()
+
+    limit = 8 * 1024 * 1024
+    raw, truncated = await git.run(
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+        "-z",
+        max_output_bytes=limit,
+    )
+    if truncated:
+        raise _snapshot_error("restore", "Too many ignored paths to verify.")
+    if not raw:
+        return
+    ignored = sorted(key(path.rstrip("/")) for path in raw.split("\0") if path)
+
+    names = set(ignored)
+
+    def check(path: str) -> None:
+        name = key(path)
+        parent = name
+        while parent:
+            if parent in names:
+                raise _snapshot_error(
+                    "restore", f"An ignored path could be overwritten at {path!r}."
+                )
+            parent = parent.rpartition("/")[0]
+        child = bisect_left(ignored, name + "/")
+        if child < len(ignored) and ignored[child].startswith(name + "/"):
+            raise _snapshot_error("restore", f"An ignored file could be overwritten at {path!r}.")
+
+    for path in target.remove_paths:
+        check(path)
+    for tree in (target.head, target.worktree_tree):
+        if not tree:
+            continue
+        paths, truncated = await git.run(
+            "ls-tree", "-r", "--name-only", "-z", tree, max_output_bytes=limit
+        )
+        if truncated:
+            raise _snapshot_error("restore", "Too many paths to verify ignored files.")
+        for path in paths.split("\0"):
+            if path:
+                check(path)

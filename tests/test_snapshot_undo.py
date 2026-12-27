@@ -470,12 +470,20 @@ async def test_undo_restores_rebase_conflict_state_and_rebase_head(repo) -> None
         await app.resolve_conflict_union(entry).wait()
         await pilot.pause()
 
+        recovery = app._undo_stack[-1]
         repo.git("rebase", "--abort")
+        aborted = repo.git("rev-parse", "HEAD")
         assert not rebase_dir.exists()
         assert not rebase_head.exists()
         await app.undo().wait()
-        await pilot.pause()
+        assert not rebase_dir.exists()
+        assert not rebase_head.exists()
+        assert repo.git("rev-parse", "HEAD") == aborted
+        assert app._undo_stack[-1] is recovery
 
+    # Explicit recovery can still reconstruct the conflict, independently
+    # of the UI refusing to overwrite a later external abort.
+    await restore(git, recovery)
     assert rebase_head.read_bytes() == expected_head
     restored_state = {
         path.relative_to(rebase_dir).as_posix(): path.read_bytes()
@@ -795,3 +803,56 @@ async def test_cancelled_union_write_finishes_before_following_action(repo, monk
 
     assert (repo.root / "conflict.txt").read_text() == "main\nfeature\n"
     assert (repo.root / ".gitignore").read_text() == "/ignored.txt\n"
+
+
+@pytest.mark.parametrize("redo", [False, True])
+@pytest.mark.parametrize("later", ["tracked", "staged", "new", "commit", "stash"])
+async def test_full_restore_refuses_later_changes(repo, redo, later):
+    repo.write("README.md", "action\n")
+    repo.git("add", "README.md")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await app._refreshed()
+        await app.commit("action").wait()
+        if redo:
+            await app.undo().wait()
+            assert app._redo_stack
+        repo.write("late" if later == "new" else "README.md", "later\n")
+        if later == "staged":
+            repo.git("add", "README.md")
+        if later == "commit":
+            repo.commit_all("later")
+        if later == "stash":
+            repo.git("stash", "push", "-m", "later")
+
+        def state():
+            return (
+                repo.git("rev-parse", "HEAD"),
+                repo.git("write-tree"),
+                repo.git("stash", "list"),
+                (repo.root / "README.md").read_bytes(),
+                len(app._undo_stack),
+                len(app._redo_stack),
+            )
+
+        before = state()
+        await (app.redo() if redo else app.undo()).wait()
+        assert state() == before
+        if later == "new":
+            assert (repo.root / "late").read_bytes() == b"later\n"
+
+
+async def test_full_undo_does_not_recreate_tracked_file_over_ignored_replacement(repo):
+    repo.write(".gitignore", "private\n")
+    repo.write("private", "original\n")
+    repo.git("add", "--force", "private", ".gitignore")
+    repo.git("commit", "-m", "tracked")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await app._refreshed()
+        await app.run_git("rm", "--", "private")
+        repo.write("private", "later ignored file\n")
+        await app.undo().wait()
+        assert (repo.root / "private").read_bytes() == b"later ignored file\n"
+        assert repo.git("ls-files", "private") == ""
+        assert not app._redo_stack

@@ -477,7 +477,9 @@ class WorktreeActions:
         # explicit rather than folded into two mutate() calls.
         try:
             await self.run_git(*args, prepare=verify)
-            await self.run_git("commit", "-m", f"Add submodule {path}", checkpoint=False)
+            await self.run_git(
+                "commit", "-m", f"Add submodule {path}", checkpoint=False, continuation=True
+            )
         except GitError as err:
             self._notify_error("submodule add", err)
             return
