@@ -417,7 +417,9 @@ process startup, imports and fixture creation.
 
 Run `uv run --locked python scripts/benchmark_actions.py` for timings through
 the next paint after staging and unstaging. The script also checks the
-index after each action. Run `uv run --locked python scripts/check_endurance.py`
+index after each action. Add `--checkpoints --extra-files 1000` to measure a
+full undo snapshot and a second capture with verification in a larger fixture.
+The checkpoint measurements run after the UI closes. Run `uv run --locked python scripts/check_endurance.py`
 for 65 cycles of line staging, unstaging and undo. Add `--tty` on POSIX
 to drive a real terminal or `--poll-seconds 2` for the normal poll interval.
 Use `--tty --zipapp dist/lazysnake.pyz` to test a standalone build.
