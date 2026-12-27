@@ -130,7 +130,9 @@ class CommitsActions:
         self.notify(("Included " if show else "Excluded ") + ref + " in the commit log.")
 
     @work(exclusive=True, group="commit-details")
-    async def request_commit_details(self, commit: Commit | str) -> None:
+    async def request_commit_details(
+        self, commit: Commit | str, rows: list[tuple[str, str]] | None = None
+    ) -> None:
         from lazysnake.ui.commit_tools import CommitDetailsScreen
 
         origin = self.commits_panel.app.screen
@@ -142,7 +144,13 @@ class CommitsActions:
             self._notify_error("read commit", err)
             return
         if self.commits_panel.app.screen is origin:
-            self.push_screen(CommitDetailsScreen(details))
+            if rows is None:
+                rows = [
+                    (g.commit.sha, g.commit.subject)
+                    for g in self.commits_panel.rows
+                    if not isinstance(g, str)
+                ]
+            self.push_screen(CommitDetailsScreen(details, rows))
 
     # commit ----------------------------------------------------------------
 

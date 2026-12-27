@@ -277,7 +277,7 @@ class RefHistoryScreen(PatchScreen):
         if not (commit := self.selected):
             return
         if operation == "details":
-            self.app.request_commit_details(commit)
+            self.app.request_commit_details(commit, [(c.sha, c.subject) for c in self.matches])
         elif operation in ("copy", "short"):
             self.app.copy_to_clipboard(commit.sha if operation == "copy" else commit.short_sha)
             self.notify(f"Copied {commit.short_sha}")

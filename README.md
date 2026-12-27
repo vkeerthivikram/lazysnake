@@ -203,7 +203,7 @@ version that supports `git stash push --staged`.
 | --- | --- |
 | `/` / `Y` | Filter by subject, author, SHA or ref / copy SHA |
 | `Enter` | Inspect changed files, including renames and deletions |
-| `i` | Inspect a commit. Copy the full patch with `P` (up to 8 MiB), parents with `p` or committer with `c` |
+| `i` | Inspect a commit. Hover other rows in the popup without changing the diff. Copy the full patch with `P` (up to 8 MiB), parents with `p` or committer with `c` |
 | `Alt+D` | Review the configured external diff tool for this commit |
 | `Alt+A` | Set the author, reset to the current committer and date, or add a co-author |
 | `Space` / `n` | Check out detached / switch to a new branch at the selection |

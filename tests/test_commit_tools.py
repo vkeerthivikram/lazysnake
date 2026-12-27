@@ -328,3 +328,22 @@ async def test_move_rejects_publication_before_review(repo):
                 await MoveCommits.review(app.git, app.snapshot, "save", app.commits[1].sha, 30)
             plan = await MoveCommits.review(app.git, app.snapshot, "save", None, 30)
             assert plan.count == 1
+
+
+async def test_hover_message_preserves_source_selection(repo, eventually):
+    _feature(repo)
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: len(app.commits) == 4)
+        await pilot.press("3", "i")
+        await eventually(lambda: isinstance(app.screen, CommitDetailsScreen))
+        inspector = app.screen
+        await pilot.hover(inspector.listing, offset=(2, 1))
+        await eventually(lambda: inspector.details.subject == "omit")
+        await pilot.press("m")
+        assert app.clipboard == "omit\n"
+        await pilot.hover(inspector.listing, offset=(2, 2))
+        await eventually(lambda: inspector.details.subject == "first")
+        await pilot.press("u")
+        await eventually(lambda: app.screen is app.default_screen)
+        assert app.commits_panel.index == 0

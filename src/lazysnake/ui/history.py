@@ -504,7 +504,9 @@ class ReflogScreen(HistoryScreen):
 
     def action_details(self) -> None:
         if entry := self.selected:
-            self.app.request_commit_details(entry.sha)
+            self.app.request_commit_details(
+                entry.sha, [(c.sha, c.subject) for c in self.entries if c.sha]
+            )
 
     def action_commits(self) -> None:
         if entry := self.selected:

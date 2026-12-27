@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
-from textual import work
+from textual import events, work
 from textual.app import ComposeResult
 from textual.binding import BindingType
-from textual.containers import Vertical
+from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Label, OptionList, RichLog
 from textual.widgets.option_list import Option
@@ -32,7 +33,8 @@ class CommitDetailsScreen(ModalScreen[None]):
         width: 94%; height: 90%; background: $surface;
         border: round $accent; padding: 0 1;
     }
-    CommitDetailsScreen RichLog { height: 1fr; }
+    CommitDetailsScreen RichLog { width: 1fr; }
+    CommitDetailsScreen OptionList { width: 32%; border: none; padding: 0; }
     CommitDetailsScreen Label { color: $text-muted; }
     """
     BINDINGS: ClassVar[list[BindingType]] = [
@@ -55,23 +57,71 @@ class CommitDetailsScreen(ModalScreen[None]):
         ("alt+o", "host", "Hosting links"),
     ]
 
-    def __init__(self, details: CommitDetails) -> None:
+    def __init__(self, details: CommitDetails, rows: list[tuple[str, str]]) -> None:
         super().__init__()
         self.details = details
+        self.rows = rows.copy()
+        if not any(sha == details.sha for sha, _ in rows):
+            self.rows.insert(0, (details.sha, details.subject))
+        self.wanted = details.sha
+        self.listing = OptionList(
+            *(Text(f"{sha[:8]} {subject[:120]}") for sha, subject in self.rows)
+        )
         self.body = RichLog(wrap=False, auto_scroll=False, min_width=1)
 
     def compose(self) -> ComposeResult:
         with Vertical() as box:
             box.border_title = f"Commit {self.details.short_sha}"
-            yield self.body
+            with Horizontal():
+                yield self.listing
+                yield self.body
             yield Label(
-                "Copy · y SHA · s short · a author · d date · t subject · m message\n"
+                "Hover commits · y SHA · s short · a author · d date · t subject · m message\n"
                 "P patch · p parents · c committer · Alt+O links · Esc back"
             )
 
     def on_mount(self) -> None:
         self.body.focus()
-        data = self.details
+        self._render_details(self.details)
+
+    def on_mouse_move(self, event: events.MouseMove) -> None:
+        index = event.style.meta.get("option")
+        if event.widget is self.listing and isinstance(index, int):
+            self._follow(index)
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        self._follow(event.option_index)
+        self.body.focus()
+
+    def _follow(self, index: int) -> None:
+        if 0 <= index < len(self.rows):
+            sha = self.rows[index][0]
+            if sha != self.wanted:
+                self.wanted = sha
+                self._read_hover(sha)
+
+    @work(exclusive=True, group="hover-message")
+    async def _read_hover(self, sha: str) -> None:
+        if self.details.sha == sha:
+            return
+        await asyncio.sleep(0.05)
+        try:
+            data = await CommitDetails.read(self.app.git, sha)
+        except GitError as err:
+            self.wanted = self.details.sha
+            self.notify(str(err), severity="warning")
+            return
+        if self.app.screen is self and self.wanted == sha:
+            self._render_details(data)
+
+    def _render_details(self, data: CommitDetails) -> None:
+        self.details = data
+        self.query_one(Vertical).border_title = f"Commit {data.short_sha}"
+        self.listing.highlighted = next(
+            i for i, (sha, _) in enumerate(self.rows) if sha == data.sha
+        )
+        self.body.clear()
+        self.body.scroll_home(animate=False)
         for name, value in [
             ("Commit", data.sha),
             ("Author", data.author),
@@ -100,12 +150,13 @@ class CommitDetailsScreen(ModalScreen[None]):
         from lazysnake.git.comparison import compare
 
         try:
-            comparison = await compare(self.app.git, self.details.sha)
+            sha = self.details.sha
+            comparison = await compare(self.app.git, sha)
             patch = await comparison.complete_patch(self.app.git)
         except GitError as err:
             self.notify(str(err), severity="warning")
             return
-        if self.app.screen is self:
+        if self.app.screen is self and self.details.sha == sha:
             self.app.copy_to_clipboard(patch)
             self.notify("Copied full commit patch")
 

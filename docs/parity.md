@@ -31,28 +31,28 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | --- | ---: | --- | --- | --- |
 | [Global keybindings](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L9-L38) | 30 | 9-12, 15-20, 22-27, 29-34, 36 | 13-14, 21, 28, 35, 37-38 | — |
 | [List panel navigation](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L44-L55) | 12 | 44-47, 52-55 | 48-51 | — |
-| [Commit files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L61-L76) | 16 | 61-62, 64, 66-69, 72-76 | 63, 65, 70-71 | — |
+| [Commit files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L61-L76) | 16 | 61-62, 64, 66-69, 71-76 | 63, 65, 70 | — |
 | [Commit message](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L82-L87) | 6 | 82-87 | — | — |
 | [Commit summary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L93-L94) | 2 | 93-94 | — | — |
-| [Commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L100-L139) | 40 | 100-121, 124-134, 136-139 | 122-123, 135 | — |
+| [Commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L100-L139) | 40 | 100-121, 124-139 | 122-123 | — |
 | [Confirmation panel](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L145-L147) | 3 | 145-147 | — | — |
 | [Files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L153-L182) | 30 | 153-162, 164-182 | 163 | — |
 | [Input prompt](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L188-L189) | 2 | 188-189 | — | — |
 | [Local branches](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L195-L222) | 28 | 195-201, 203-222 | 202 | — |
 | [Main panel (merging)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L228-L241) | 14 | 228-235, 238-241 | 236-237 | — |
-| [Main panel (normal)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L247-L273) | 27 | 247-254, 256-261, 263-269, 271-273 | 255, 262, 270 | — |
+| [Main panel (normal)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L247-L273) | 27 | 247-254, 256-261, 263-273 | 255, 262 | — |
 | [Menu](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L279-L281) | 3 | 279-281 | — | — |
-| [Reflog](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L287-L303) | 17 | 287-298, 300-303 | 299 | — |
+| [Reflog](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L287-L303) | 17 | 287-303 | — | — |
 | [Remote branches](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L309-L324) | 16 | 309-324 | — | — |
 | [Remotes](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L330-L337) | 8 | 330-337 | — | — |
-| [Secondary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L343-L367) | 25 | 343-348, 350-355, 357-363, 365-367 | 349, 356, 364 | — |
+| [Secondary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L343-L367) | 25 | 343-348, 350-355, 357-367 | 349, 356 | — |
 | [Stash](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L373-L382) | 10 | 373-382 | — | — |
 | [Status](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L388-L393) | 6 | 388-393 | — | — |
-| [Sub-commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L399-L417) | 19 | 399-412, 414-417 | 413 | — |
+| [Sub-commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L399-L417) | 19 | 399-417 | — | — |
 | [Submodules](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L423-L431) | 9 | 423-431 | — | — |
 | [Tags](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L437-L449) | 13 | 437-449 | — | — |
 | [Worktrees](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L455-L460) | 6 | 455-460 | — | — |
-| **Total** | 342 | 312 | 30 | 0 |
+| **Total** | 342 | 318 | 24 | 0 |
 
 ## Local behavior and evidence
 
@@ -151,7 +151,7 @@ the app. `E` edits the working file externally. Whitespace filtering is read-onl
 Whole-file context falls back on oversized input. Sidebar jumps use panel selections.
 The three commit alternatives under Files work here too. `Alt+O` links verified HEAD
 lines. `a` switches persistent hunk/line mode for Space and discard. `u` displays
-the HEAD message. Hover-following popups and PR line anchors remain incomplete.
+the HEAD message. PR line anchors remain incomplete.
 
 Code [panels](../src/lazysnake/ui/panels.py), [actions/files](../src/lazysnake/ui/actions/files.py),
 [diff tools](../src/lazysnake/ui/diff_tools.py), [patch editor](../src/lazysnake/ui/patch_editor.py),
@@ -205,7 +205,7 @@ branch or leave the base blank to stack. `Ctrl+G` toggles between the selected
 suffix and all unpublished work. A conflict leaves the source tip in place.
 See [move tests](../tests/test_move_base.py). The
 inspector copies hashes, metadata and complete patches including binary changes.
-`Alt+D` reviews the configured difftool. Messages do not follow selection.
+`Alt+D` reviews the configured difftool.
 `Alt+O` links a commit. PR search uses
 a branch or request number and cannot resolve an arbitrary selected commit.
 `Alt+C` folds a commit into its parent and keeps the child message. `Alt+B`
@@ -222,7 +222,9 @@ Code [actions/commits](../src/lazysnake/ui/actions/commits.py),
 [patch mode](../tests/test_patch_mode.py), [bisect view](../tests/test_bisect_view.py)
 
 **Commit message.** The commit inspector supports full messages up to 1 MiB. Esc, Enter
-or `u` returns. Scroll with `j`/`k` and `H`/`L`.
+or `u` returns. Hover a commit in the inspector to read its message without moving
+the original cursor or diff. Reflog and branch histories supply their own lists.
+Scroll with `j`/`k` and `H`/`L`.
 
 Code [commit tools](../src/lazysnake/ui/commit_tools.py) · Tests
 [commit tools](../tests/test_commit_tools.py)
