@@ -77,7 +77,9 @@ async def test_branch_request_options_copy_and_confirm(repo, eventually, browser
     async with app.run_test() as pilot:
         await eventually(lambda: app.remote_branches)
         await pilot.press("2", "end", "alt+o")
-        await eventually(lambda: isinstance(app.screen, HostLinksScreen))
+        await eventually(
+            lambda: isinstance(app.screen, HostLinksScreen) and app.screen.selected is not None
+        )
         screen = app.screen
         assert screen.selected.kind == "search"
         assert parse_qs(urlsplit(screen.selected.url).query) == {"q": ["is:pr head:topic/fix#2"]}
@@ -100,7 +102,9 @@ async def test_branch_request_options_copy_and_confirm(repo, eventually, browser
         await eventually(lambda: app.screen is screen)
         assert not browser
         await pilot.press("n", "4", "2", "enter")
-        await eventually(lambda: app.screen is screen and screen.selected.kind == "number")
+        await eventually(
+            lambda: app.screen is screen and screen.selected and screen.selected.kind == "number"
+        )
         await pilot.press("o")
         await eventually(lambda: isinstance(app.screen, ConfirmScreen))
         assert not browser
@@ -123,13 +127,17 @@ async def test_commit_link_pins_selected_commit_and_refuses_changed_remote(
     async with app.run_test() as pilot:
         await eventually(lambda: len(app.graph) == 2)
         await pilot.press("3", "end", "alt+o")
-        await eventually(lambda: isinstance(app.screen, HostLinksScreen))
+        await eventually(
+            lambda: isinstance(app.screen, HostLinksScreen) and app.screen.selected is not None
+        )
         assert app.screen.selected.url == f"https://github.com/owner/project/commit/{before}"
         await pilot.press("enter")
         await eventually(lambda: isinstance(app.screen, ConfirmScreen))
         repo.git("remote", "set-url", "origin", GITLAB)
         await pilot.press("y")
-        await eventually(lambda: isinstance(app.screen, HostLinksScreen))
+        await eventually(
+            lambda: isinstance(app.screen, HostLinksScreen) and app.screen.selected is not None
+        )
         await app.screen.workers.wait_for_complete()
         assert not browser
 
@@ -150,14 +158,18 @@ async def test_line_permalinks_map_through_index_and_skip_additions(repo, eventu
         await eventually(lambda: diff.current_fd and not diff.reverse)
         assert diff.select_line(3, old=True)
         await pilot.press("alt+o")
-        await eventually(lambda: isinstance(app.screen, HostLinksScreen))
+        await eventually(
+            lambda: isinstance(app.screen, HostLinksScreen) and app.screen.selected is not None
+        )
         url = f"https://github.com/owner/project/blob/{before}/README.md"
         assert app.screen.selected.url == f"{url}#L2"
         await pilot.press("escape")
         await eventually(lambda: diff.has_focus)
         assert diff.select_line(3)
         await pilot.press("alt+o")
-        await eventually(lambda: isinstance(app.screen, HostLinksScreen))
+        await eventually(
+            lambda: isinstance(app.screen, HostLinksScreen) and app.screen.selected is not None
+        )
         assert app.screen.selected.url == url
         assert "line" not in {link.kind for link in app.screen.links}
 
@@ -181,13 +193,15 @@ async def test_review_lookup_requires_approval_and_pins_number(
     async with app.run_test() as pilot:
         await eventually(lambda: len(app.commits) == 2)
         await pilot.press("3", "down", "alt+o")
-        await eventually(lambda: isinstance(app.screen, HostLinksScreen))
+        await eventually(
+            lambda: isinstance(app.screen, HostLinksScreen) and app.screen.selected is not None
+        )
         links = app.screen
         await pilot.press("g")
         await eventually(lambda: isinstance(app.screen, ConfirmScreen))
         assert not calls and old in app.screen.prompt
         await pilot.press("y")
-        await eventually(lambda: links.selected.kind == "resolved")
+        await eventually(lambda: links.selected and links.selected.kind == "resolved")
         assert calls == [
             (
                 "gh",
