@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TypeVar
 
 CONFIG_PATH = Path.home() / ".config" / "lazysnake" / "config.toml"
+MAIN_BRANCHES = ("main", "master")
 RENDERERS = ("numbered", "compact", "whitespace")
 
 
@@ -36,6 +37,7 @@ class Config:
     rename_similarity: int = 50
     diff_renderers: tuple[str, ...] = RENDERERS
     ignore_whitespace: bool = False
+    main_branches: tuple[str, ...] = MAIN_BRANCHES
 
 
 def _parse_custom(raw: object) -> list[CustomCommand]:
@@ -97,7 +99,22 @@ def load_config(path: Path | None = None) -> Config:
         if isinstance(configured, list)
         else ()
     )
+    branches = raw.get("main_branches")
+    main_branches = MAIN_BRANCHES
+    if (
+        isinstance(branches, list)
+        and 0 < len(branches) <= 32
+        and all(
+            isinstance(branch, str)
+            and 0 < len(branch) <= 255
+            and branch.isprintable()
+            and not any(ch in branch for ch in " ~^:?*[\\")
+            for branch in branches
+        )
+    ):
+        main_branches = tuple(dict.fromkeys(branches))
     return Config(
+        main_branches=main_branches,
         diff_renderers=renderers or RENDERERS,
         ignore_whitespace=raw.get("ignore_whitespace") is True,
         # The layout CSS enforces min-width: 30 on #sidebar; keep the

@@ -221,9 +221,12 @@ When `P` finds outgoing ancestor branches on the same remote, choose `1` for
 the current branch or `2` for the stack. Review the tips and destination
 before confirming. Stack pushes require atomic push support and never force.
 After `p` pulls the current branch, review fast-forwards of other local
-ancestor branches. Each branch update can be undone separately. Git skips
-diverged branches and branches checked out in other worktrees during this
-step. With no upstream, review the suggested same-name tracking branch first.
+ancestor branches. Each branch update can be undone separately. The stack
+excludes branches checked out in other worktrees, diverged branches, and
+tips already merged into a local or remote main branch. The defaults are
+`main` and `master`. Set `main_branches = ["trunk", "stable"]` at the top
+of the config file to change them. With no upstream, review the suggested
+same-name tracking branch first.
 
 ### Custom patch
 
@@ -351,6 +354,8 @@ and large indexes and conflicts use the full checkpoint path. Check the prompt
 before confirming. A full checkpoint records the resulting repository state again
 under the writer lock. Undo and redo refuse a changed HEAD, tree, stash, ref set
 or operation state and check for ignored paths that a reset could overwrite.
+The index comparison also checks skip-worktree, assume-unchanged and
+intent-to-add entries. A listing over 16 MiB requires an exact index match.
 This adds work to full snapshots. It cannot lock out another program writing
 during the operation. Avoid concurrent writers and keep backups of ignored files.
 

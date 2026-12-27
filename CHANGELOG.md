@@ -9,6 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Review atomic pushes for stacked branches and fast-forward inactive branches
+  after pulling. Configure main branches excluded from the stack.
+- Build a custom patch from historical lines or hunks. Apply, reverse, copy,
+  remove, split or move the selection to another commit or the index.
+- Inspect conflict origins, including deleted lines. Open trusted working files
+  through desktop associations and edit either side of a hunk externally.
+- Search history, select ranges, inspect commit messages on hover, switch graph
+  order and hide whitespace in read-only previews.
+- Review GitHub pull request lookups by commit and links to published lines.
+- Restore a branch tip across sessions from its reflog. Full session checkpoints
+  check for later edits, ignored path collisions and changed index flags.
+- Measure status output separately from index publication in paired terminal runs.
+
 - Choose Files menu options for copying diffs, excluding files locally and stashing only unstaged edits.
 
 - Follow replacement and range origins with B and revisit them with Alt+Left and Alt+Right.

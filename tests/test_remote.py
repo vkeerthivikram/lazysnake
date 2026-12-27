@@ -172,16 +172,19 @@ async def test_force_delete_unmerged_branch(repo) -> None:
 
 
 def _stack(repo):
-    repo.git("push", "-u", "origin", "main")
+    repo.git("switch", "-c", "lower")
+    repo.write("lower.txt", "one\n")
+    repo.commit_all("base branch")
+    repo.git("push", "-u", "origin", "lower")
     repo.git("switch", "-c", "feature")
     repo.write("base", "feature\n")
     repo.commit_all("first")
     repo.git("push", "-u", "origin", "feature")
-    repo.git("switch", "main")
+    repo.git("switch", "lower")
     repo.write("second", "stacked\n")
     repo.commit_all("second")
     repo.git("switch", "feature")
-    repo.git("merge", "--no-edit", "main")
+    repo.git("merge", "--no-edit", "lower")
     repo.write("third", "top\n")
     repo.commit_all("third")
 
@@ -200,42 +203,42 @@ async def test_stack_push_review_and_stale_branch(remote_repo, eventually):
             await eventually(lambda: isinstance(app.screen, InputScreen))
             await pilot.press("2", "enter")
             await eventually(lambda: isinstance(app.screen, ConfirmScreen))
-            assert "origin/main" in app.screen.prompt and "origin/feature" in app.screen.prompt
+            assert "origin/lower" in app.screen.prompt and "origin/feature" in app.screen.prompt
             if stale:
-                repo.git("branch", "-f", "main", "HEAD")
+                repo.git("branch", "-f", "lower", "HEAD")
             await pilot.press("y")
             await app.workers.wait_for_complete(w for w in app.workers if w.group == "action")
             if stale:
                 assert repo.git("ls-remote", "--heads", "origin") == old
-                repo.git("branch", "-f", "main", "HEAD^^2")
+                repo.git("branch", "-f", "lower", "HEAD^^2")
             else:
-                for name in ("feature", "main"):
+                for name in ("feature", "lower"):
                     assert repo.git("rev-parse", name) == repo.git("rev-parse", "origin/" + name)
 
 
 async def test_pull_stack_advances_inactive_branch_with_undo(remote_repo, eventually):
     repo = remote_repo
     _stack(repo)
-    repo.git("push", "origin", "main", "feature")
-    new = repo.git("rev-parse", "main")
-    repo.git("branch", "-f", "main", "main^")
-    old = repo.git("rev-parse", "main")
-    repo.git("update-ref", "refs/remotes/origin/main", old.strip())
+    repo.git("push", "origin", "lower", "feature")
+    new = repo.git("rev-parse", "lower")
+    repo.git("branch", "-f", "lower", "lower^")
+    old = repo.git("rev-parse", "lower")
+    repo.git("update-ref", "refs/remotes/origin/lower", old.strip())
     head = repo.git("rev-parse", "HEAD")
     app = LazysnakeApp(Git(repo.root))
     async with app.run_test() as pilot:
         await eventually(lambda: app.snapshot.upstream)
         await pilot.press("p")
         await eventually(lambda: isinstance(app.screen, ConfirmScreen))
-        assert "origin/main" in app.screen.prompt
+        assert "origin/lower" in app.screen.prompt
         await pilot.press("y")
         await app.workers.wait_for_complete(w for w in app.workers if w.group == "action")
-        assert repo.git("rev-parse", "main") == new
+        assert repo.git("rev-parse", "lower") == new
         assert repo.git("rev-parse", "HEAD") == head
         await app.undo().wait()
-        assert repo.git("rev-parse", "main") == old
+        assert repo.git("rev-parse", "lower") == old
         await app.redo().wait()
-        assert repo.git("rev-parse", "main") == new
+        assert repo.git("rev-parse", "lower") == new
 
 
 async def test_pull_setup_sets_upstream(remote_repo, eventually):
@@ -249,3 +252,30 @@ async def test_pull_setup_sets_upstream(remote_repo, eventually):
         await pilot.press("y")
         await app.workers.wait_for_complete(w for w in app.workers if w.group == "action")
         assert app.snapshot.upstream == "origin/main"
+
+
+async def test_stack_excludes_main_branches_and_merged_tips(remote_repo):
+    from lazysnake.git.stack import StackPlan
+
+    repo = remote_repo
+    _stack(repo)
+    git = Git(repo.root)
+    state = parse_status(await git.run("status", "--porcelain=v2", "--branch", "-z"))
+    plan = await StackPlan.review(git, state, push=True)
+    assert plan and [u.local.name for u in plan.updates] == ["feature", "lower"]
+    assert await StackPlan.review(git, state, push=True, main_branches=("lower",)) is None
+    repo.git("branch", "-f", "main", "lower")
+    assert await StackPlan.review(git, state, push=True) is None
+    repo.git("branch", "-f", "main", "lower^")
+    repo.git("update-ref", "refs/remotes/origin/master", repo.git("rev-parse", "lower").strip())
+    assert await StackPlan.review(git, state, push=True) is None
+
+
+def test_main_branch_config(tmp_path):
+    from lazysnake.config import load_config
+
+    path = tmp_path / "config.toml"
+    path.write_text('main_branches=["trunk", "stable", "stable"]', newline="\n")
+    assert load_config(path).main_branches == ("trunk", "stable")
+    path.write_text('main_branches=["*"]', newline="\n")
+    assert load_config(path).main_branches == ("main", "master")

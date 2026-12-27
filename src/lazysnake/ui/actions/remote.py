@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
 
+    from lazysnake.config import Config
     from lazysnake.git.models import RepoSnapshot
     from lazysnake.git.runner import Git
     from lazysnake.git.stack import StackPlan
@@ -33,6 +34,7 @@ class RemoteActions:
 
     if TYPE_CHECKING:
         # App-provided state and infrastructure; app.py is the owner.
+        config: Config
         git: Git
         snapshot: RepoSnapshot
         command_log: CommandLog
@@ -498,7 +500,9 @@ class RemoteActions:
 
         try:
             async with self._git_lock:
-                plan = await StackPlan.review(self.git, reviewed, push=push)
+                plan = await StackPlan.review(
+                    self.git, reviewed, push=push, main_branches=self.config.main_branches
+                )
         except GitError as err:
             self.notify(str(err), severity="warning")
             return

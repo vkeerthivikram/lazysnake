@@ -67,7 +67,9 @@ up to 32 outgoing ancestor branches on the same remote. Pull can set up a
 same-name upstream and then offers fast-forwards of inactive stacked branches
 after fetching. Each local update uses a separate guarded ref transaction.
 Divergence, other worktrees and nonstandard push mappings require separate
-review. See [stack plans](../src/lazysnake/git/stack.py) and
+review. Stack detection omits `main`, `master` and tips already merged into
+either local or tracking branch. Use `main_branches` to configure these names.
+See [stack plans](../src/lazysnake/git/stack.py) and
 [bare remote tests](../tests/test_remote.py). `(` and `)` adjust rename detection.
 `Alt+V` compares revisions and `R` reverses the pair inside the comparison. Patch,
 filter and changed-file options vary by view. Alt+J chooses a rendered file
@@ -191,7 +193,7 @@ Code [panels](../src/lazysnake/ui/panels.py), [actions/files](../src/lazysnake/u
 
 **Secondary.** One diff widget handles staged and unstaged changes. Tab preserves the
 path when both sides exist. Only one side is visible at a time. See the main diff for
-shared limits and missing operations.
+shared limits.
 
 Code [panels](../src/lazysnake/ui/panels.py) · Tests [diff tools](../tests/test_diff_tools.py),
 [interaction](../tests/test_interaction.py), [partial discard](../tests/test_partial_discard.py),

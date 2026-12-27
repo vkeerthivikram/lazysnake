@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from lazysnake.config import MAIN_BRANCHES
 from lazysnake.git.branch import FORMAT, Branch, check_branch, named_branch, parse_branches
 from lazysnake.git.models import RepoSnapshot
 from lazysnake.git.remote import Remote, read_remotes, safe_url, valid_name
@@ -26,16 +27,44 @@ async def _push_url(git: Git, remote: Remote) -> str:
     return effective
 
 
+async def _boundaries(git: Git, remote: str, branches: tuple[str, ...]) -> tuple[str, ...]:
+    # Exclude tips already merged into either the local mainline or its
+    # remote counterpart, even if the local mainline has not caught up.
+    refs = {
+        prefix + name for prefix in ("refs/heads/", f"refs/remotes/{remote}/") for name in branches
+    }
+    raw, truncated = await git.run(
+        "for-each-ref",
+        "--format=%(refname)%00%(objectname)",
+        *sorted(refs),
+        max_output_bytes=1024 * 1024,
+    )
+    if truncated:
+        raise _error("Cannot verify all main branches.")
+    return tuple(
+        line.partition("\0")[2] for line in raw.split("\n") if line.partition("\0")[0] in refs
+    )
+
+
 @dataclass(frozen=True)
 class StackPlan:
     current: Branch
     remote: Remote
     updates: tuple[UpstreamUpdate, ...]
     destination: str = field(repr=False)
+    main_branches: tuple[str, ...]
+    boundaries: tuple[str, ...]
 
     @classmethod
-    async def review(cls, git: Git, snapshot: RepoSnapshot, *, push: bool) -> StackPlan | None:
-        if not snapshot.oid or not snapshot.upstream:
+    async def review(
+        cls,
+        git: Git,
+        snapshot: RepoSnapshot,
+        *,
+        push: bool,
+        main_branches: tuple[str, ...] = MAIN_BRANCHES,
+    ) -> StackPlan | None:
+        if not snapshot.oid or not snapshot.upstream or snapshot.branch in main_branches:
             return None
         current = await named_branch(git, f"refs/heads/{snapshot.branch}")
         if (
@@ -52,9 +81,11 @@ class StackPlan:
         remote = (await read_remotes(git)).get(name)
         if remote is None:
             raise _error("The remote is missing.")
+        boundaries = await _boundaries(git, name, main_branches)
         raw, truncated = await git.run(
             "for-each-ref",
             f"--merged={current.sha}",
+            *(f"--no-merged={tip}" for tip in boundaries),
             f"--format={FORMAT}",
             "refs/heads",
             max_output_bytes=1024 * 1024,
@@ -66,7 +97,8 @@ class StackPlan:
             if (
                 branch.is_head
                 or branch.in_worktree
-                or branch.sha == current.sha
+                or branch.name in main_branches
+                or branch.upstream.removeprefix(name + "/") in main_branches
                 or not branch.track
                 or not branch.upstream.startswith(name + "/")
             ):
@@ -100,10 +132,12 @@ class StackPlan:
             targets = [item.target.ref for item in updates]
             if len(set(targets)) != len(targets):
                 raise _error("Multiple branches track the same destination.")
-        return cls(current, remote, tuple(updates), destination)
+        return cls(current, remote, tuple(updates), destination, main_branches, boundaries)
 
     async def check(self, git: Git) -> None:
         await check_branch(git, self.current, review="the branch stack")
+        if await _boundaries(git, self.remote.name, self.main_branches) != self.boundaries:
+            raise _error("Main branches changed. Review the stack again.")
         for item in self.updates:
             await item.check(git)
             if self.destination:
