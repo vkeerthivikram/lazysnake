@@ -230,7 +230,14 @@ tracked file. `D` runs a configured diff tool. `c` checks out the selected regul
 matching the pinned checkout command. `r` restores an eligible clean or absent
 path without changing the index and uses the older version for deletions. In a single
 commit, `d` reviews removal of selected file changes and replays later commits.
-Enter focuses the diff. Press l to choose individual lines or whole hunks of modified regular files. Space toggles a line, h toggles a hunk and s saves. Ctrl+X reviews the custom patch for copy, reset, application or reversal on clean paths. For a selection from a single non-root commit, the menu can remove it,
+Enter focuses the diff. Press `l` to choose individual lines or whole hunks
+of added, modified or deleted regular text files. Space toggles a line,
+`h` toggles a hunk and `s` saves. Ctrl+X reviews the custom patch for copy,
+reset, application or reversal on clean paths. Applying an addition or
+reversing a deletion creates only the selected lines at an absent,
+non-ignored destination. Undo checks for later changes before removing
+any created files. For a selection from a single non-root commit, the
+menu can remove it,
 move it into the index or another commit, or split a new commit before
 or after its source. Moves build objects with temporary indexes and
 compare the reviewed tip before publication. Each intervening tree must
@@ -265,8 +272,8 @@ GitHub CLI to find PRs associated with the selected SHA. Choose a result and
 confirm the browser URL. In a single commit's file list press l and
 Alt+O on a line. The lookup uses the selected commit even if HEAD has moved.
 Deleted lines link to the left side, additions and context to the right.
-The file permalink for a deletion uses the parent. Added and deleted files
-support read-only line review. Arbitrary comparisons and merges do not
+The file permalink for a deletion uses the parent. Line selection and PR
+lookup can share the same picker. Arbitrary comparisons and merges do not
 provide a single-commit PR link. No automatic lookup runs during navigation.
 `Alt+C` folds a commit into its parent and keeps the child message. `Alt+B`
 marks the base for the next branch rebase. `Alt+E` opens a reviewed editor and

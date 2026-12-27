@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Review atomic pushes for stacked branches and fast-forward inactive branches
   after pulling. Configure main branches excluded from the stack.
-- Build a custom patch from historical lines or hunks. Apply, reverse, copy,
+- Build a custom patch from historical lines or hunks, including additions
+  and deletions of regular text files. Apply, reverse, copy,
   remove, split or move the selection to another commit or the index.
 - Inspect conflict origins, including deleted lines. Open trusted working files
   through desktop associations and edit either side of a hunk externally.

@@ -300,7 +300,8 @@ async def test_historical_pr_line_uses_selected_commit_and_side(
         await pilot.press("l")
         await eventually(lambda: isinstance(app.screen, PatchLines) and app.screen.table.has_focus)
         if kind in ("add", "delete"):
-            await pilot.press("space", "s")
+            await pilot.press("space")
+            await eventually(lambda: app.screen.selected == {(0, 0)})
             assert not app.custom_patch.parts
         if kind == "replace-right":
             await pilot.press("j")

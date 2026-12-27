@@ -31,6 +31,9 @@ class PatchPart:
     text: str
     selected: frozenset[tuple[int, int]]
     reverse_text: str
+    is_new: bool
+    is_deleted: bool
+    whole: bool
 
 
 @dataclass(frozen=True)
@@ -54,8 +57,11 @@ class CustomPatch:
         paths = tuple(p.path for p in self.parts)
         if not paths or len({normalize("NFC", name).casefold() for name in paths}) != len(paths):
             raise ValueError("Choose distinct files.")
+        # Forward selection from an addition creates the picked lines.
+        # Reversing a deletion does the same, even for a partial selection.
+        additions = tuple(p.path for p in self.parts if (p.is_deleted if reverse else p.is_new))
         return SelectedPatch(
-            "".join(p.reverse_text if reverse else p.text for p in self.parts), paths, ()
+            "".join(p.reverse_text if reverse else p.text for p in self.parts), paths, additions
         )
 
 
@@ -92,12 +98,9 @@ class PatchLines(ModalScreen[None]):
         with Vertical() as box:
             box.border_title = Text(self.fd.path)
             yield self.table
-            if self.fd.is_new or self.fd.is_deleted:
-                yield Label("Read only · Alt+O line links · Esc back")
-            else:
-                yield Label(
-                    "Space line · h hunk · a all · y copy patch · s save · Alt+O links · Esc cancel"
-                )
+            yield Label(
+                "Space line · h hunk · a all · y copy patch · s save · Alt+O links · Esc cancel"
+            )
 
     def on_mount(self) -> None:
         self.table.add_columns("Pick", "Old", "New", "Change")
@@ -148,9 +151,6 @@ class PatchLines(ModalScreen[None]):
             index -= 1 + len(hunk.lines)
 
     def _toggle(self, keys: set[tuple[int, int]]) -> None:
-        if self.fd.is_new or self.fd.is_deleted:
-            self.notify("Use whole-file actions for added or deleted files.", severity="warning")
-            return
         if keys <= self.selected:
             self.selected -= keys
         else:
@@ -177,8 +177,6 @@ class PatchLines(ModalScreen[None]):
         self._toggle(set(self.changes.values()))
 
     def _part(self) -> PatchPart:
-        if self.fd.is_new or self.fd.is_deleted:
-            raise ValueError("Use whole-file actions for added or deleted files.")
         selected: dict[int, set[int]] = {}
         for hi, li in self.selected:
             selected.setdefault(hi, set()).add(li)
@@ -190,6 +188,9 @@ class PatchLines(ModalScreen[None]):
             text,
             frozenset(self.selected),
             selection_patch(self.fd, selected, reverse=True),
+            self.fd.is_new,
+            self.fd.is_deleted,
+            len(self.selected) == len(self.changes),
         )
 
     def action_copy(self) -> None:
@@ -232,9 +233,10 @@ class PatchReview(ModalScreen[None]):
         ("n", "rewrite('after')", "New commit after"),
     ]
 
-    def __init__(self, patch: SelectedPatch) -> None:
+    def __init__(self, selection: CustomPatch) -> None:
         super().__init__()
-        self.patch = patch
+        self.selection = selection
+        self.patch = selection.build()
 
     def compose(self) -> ComposeResult:
         with Vertical() as box:
@@ -260,17 +262,21 @@ class PatchReview(ModalScreen[None]):
 
     def action_apply(self, reverse: bool) -> None:
         snapshot = self.app.snapshot
+        patch = self.selection.build(reverse=reverse)
+        removals = sum(
+            p.whole and (p.is_new if reverse else p.is_deleted) for p in self.selection.parts
+        )
 
         def submit() -> None:
-            self.app.apply_custom_patch(
-                self.app.custom_patch.build(reverse=reverse), snapshot, reverse
-            )
+            self.app.apply_custom_patch(patch, snapshot, reverse)
             self.dismiss()
 
         verb = "Reverse" if reverse else "Apply"
         self.app.confirm(
             f"{verb} the reviewed patch to {len(self.patch.paths)} clean working files? "
-            "The index stays unchanged.",
+            "The index stays unchanged."
+            + (f" Create {len(patch.additions)} missing file(s)." if patch.additions else "")
+            + (f" Delete {removals} entire file(s)." if removals else ""),
             submit,
         )
 
@@ -290,7 +296,7 @@ class PatchReview(ModalScreen[None]):
         from lazysnake.git.patch_move import PatchMove
 
         app = self.app
-        patch = app.custom_patch
+        patch = self.selection
         item = app.commits_panel.selected_item
         destination = item.commit.sha if mode == "move" and item else ""
         snapshot = app.snapshot

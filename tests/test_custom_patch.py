@@ -171,3 +171,147 @@ async def test_move_to_index_does_not_follow_identical_context(repo, overlap):
         assert repo.git("show", f"{tip}:{path}") == later.replace("selected\n", "", 1)
     assert repo.git("rev-parse", "HEAD").strip() == snapshot.oid
     assert not repo.git("status", "--porcelain")
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("whole", [False, True])
+async def test_custom_patch_added_deleted_roundtrip(repo, eventually, deleted, reverse, whole):
+    name = "dir/a [1].txt"
+    path = repo.root / name
+    content = b"first\nsecond\nthird"
+    if deleted:
+        repo.write(name, "").write_bytes(content)
+        repo.commit_all("base")
+    base = repo.git("rev-parse", "HEAD").strip()
+    if deleted:
+        repo.git("--literal-pathspecs", "rm", "--", name)
+    else:
+        repo.write(name, "").write_bytes(content)
+    repo.commit_all("source")
+    tip = repo.git("rev-parse", "HEAD").strip()
+    if not reverse:
+        repo.git("switch", "--detach", base)
+    creating = deleted == reverse
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await app._refreshed()
+        screen = ComparisonScreen(app.git, tip, "source")
+        app.push_screen(screen)
+        await eventually(lambda: screen.selected)
+        await pilot.press("l")
+        await eventually(lambda: isinstance(app.screen, PatchLines) and app.screen.table.has_focus)
+        await pilot.press("j", "h" if whole else "space", "s")
+        await eventually(lambda: app.screen is screen and app.custom_patch.parts)
+        await pilot.press("ctrl+x")
+        await eventually(lambda: isinstance(app.screen, PatchReview))
+        await pilot.press("r" if reverse else "a")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        assert ("Create 1" in app.screen.prompt) == creating
+        assert ("Delete 1" in app.screen.prompt) == (whole and not creating)
+        await pilot.press("y")
+        await eventually(lambda: app._undo_stack and not app.workers)
+        expected = (
+            (content if whole else b"second\n")
+            if creating
+            else (None if whole else b"first\nthird")
+        )
+
+        def check(data):
+            assert (path.read_bytes() if path.exists() else None) == data
+            assert not repo.git("diff", "--cached")
+
+        check(expected)
+        await app.undo().wait()
+        check(None if creating else content)
+        await app.redo().wait()
+        check(expected)
+        repo.write(name, "later\n")
+        await app.undo().wait()
+        check(b"later\n")
+
+
+@pytest.mark.parametrize("collision", ["occupied", "ignored", "parent"])
+async def test_custom_patch_creation_rechecks_destination(repo, eventually, collision):
+    name = "dir/new"
+    repo.git("switch", "-c", "source")
+    repo.write(name, "select\nrest\n")
+    repo.commit_all("source")
+    tip = repo.git("rev-parse", "HEAD").strip()
+    repo.git("switch", "main")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await app._refreshed()
+        screen = ComparisonScreen(app.git, tip, "source")
+        app.push_screen(screen)
+        await eventually(lambda: screen.selected)
+        await pilot.press("l")
+        await eventually(lambda: isinstance(app.screen, PatchLines) and app.screen.table.has_focus)
+        await pilot.press("space", "s")
+        await eventually(lambda: app.screen is screen and app.custom_patch.parts)
+        await pilot.press("ctrl+x")
+        await eventually(lambda: isinstance(app.screen, PatchReview))
+        await pilot.press("a")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        victim = {"occupied": name, "ignored": ".gitignore", "parent": "dir"}[collision]
+        written = repo.write(victim, "dir/\n")
+        await pilot.press("y")
+        await app.workers.wait_for_complete(w for w in app.workers if w.group == "action")
+        assert written.read_bytes() == b"dir/\n"
+        if collision != "occupied":
+            assert not (repo.root / name).exists()
+        assert not app._undo_stack
+        assert not repo.git("diff", "--cached")
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+@pytest.mark.parametrize("mode", ["i", "n", "b", "d"])
+async def test_move_partial_add_or_delete_preserves_other_lines(repo, eventually, mode, deleted):
+    name = "sample"
+    if deleted:
+        repo.write(name, "one\ntwo\nthree\n")
+        repo.commit_all("base")
+        repo.git("rm", "--", name)
+    else:
+        repo.write(name, "one\ntwo\nthree\n")
+    repo.commit_all("change")
+    tip = repo.git("rev-parse", "HEAD")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await app._refreshed()
+        screen = ComparisonScreen(app.git, tip.strip(), "source")
+        app.push_screen(screen)
+        await eventually(lambda: screen.selected)
+        await pilot.press("l")
+        await eventually(lambda: isinstance(app.screen, PatchLines) and app.screen.table.has_focus)
+        await pilot.press("j", "space", "s")
+        await eventually(lambda: app.screen is screen and app.custom_patch.parts)
+        await pilot.press("ctrl+x")
+        await eventually(lambda: isinstance(app.screen, PatchReview))
+        await pilot.press(mode)
+        if mode in ("n", "b"):
+            from lazysnake.ui.modals import InputScreen
+
+            await eventually(lambda: isinstance(app.screen, InputScreen))
+            await pilot.press(*"split", "enter")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        await pilot.press("y")
+        await app.workers.wait_for_complete(w for w in app.workers if w.group == "action")
+        assert repo.git("rev-parse", "HEAD") != tip
+        other = "one\nthree\n"
+        selected = "two\n"
+        expected = (
+            (other if deleted else selected) if mode == "b" else (selected if deleted else other)
+        )
+        ref = "HEAD^" if mode in ("n", "b") else "HEAD"
+        assert repo.git("show", f"{ref}:{name}") == expected
+        if mode == "d":
+            assert (repo.root / name).read_bytes() == expected.encode()
+        elif deleted:
+            assert not (repo.root / name).exists()
+        else:
+            assert (repo.root / name).read_bytes() == b"one\ntwo\nthree\n"
+        assert bool(repo.git("diff", "--cached")) == (mode == "i")
+        await app.undo().wait()
+        assert repo.git("rev-parse", "HEAD") == tip
+        assert not repo.git("status", "--porcelain")

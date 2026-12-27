@@ -389,7 +389,7 @@ class HistoryActions:
             )
             return
         try:
-            self.push_screen(PatchReview(self.custom_patch.build()))
+            self.push_screen(PatchReview(self.custom_patch))
         except ValueError as err:
             self.notify(str(err), severity="warning")
 
@@ -400,7 +400,8 @@ class HistoryActions:
         async def prepare() -> None:
             await verify_destination(self.git, destination, clean=False)
             for path in patch.paths:
-                await require_clean_path(self.git, SelectedPatch("", (path,), ()))
+                added = (path,) if path in patch.additions else ()
+                await require_clean_path(self.git, SelectedPatch("", (path,), added))
             await check_worktree_patch(self.git, patch, reverse=reverse)
 
         await self.mutate(
@@ -409,6 +410,7 @@ class HistoryActions:
             *(["--reverse"] if reverse else []),
             "--whitespace=nowarn",
             input=patch.text,
+            remove_paths=patch.additions,
             prepare=prepare,
             success="Updated working files",
         )

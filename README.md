@@ -213,9 +213,8 @@ Press `Alt+O` on a branch and `c` to review the new request URL. Use `s`,
 On a commit, `Alt+O` then `g` offers a GitHub CLI lookup by SHA.
 In a single commit's file list, press `l` and select a line, then `Alt+O`
 and `g` to look for open GitHub PRs containing that commit. Deleted lines
-link to the old side, added lines and context to the new side. Added and
-deleted files are read-only in this picker. Merge commits and arbitrary
-comparisons are excluded. On a working diff line already in HEAD, the
+link to the old side, added lines and context to the new side. Merge
+commits and arbitrary comparisons are excluded from PR line lookup. On a working diff line already in HEAD, the
 lookup checks for an open PR whose branch tip matches HEAD. New local lines cannot be linked. Lookup requires
 `gh` with access to the project. Confirm the lookup and browser launch separately.
 
@@ -236,12 +235,17 @@ A first push requires one non-mirror destination without embedded credentials.
 
 ### Custom patch
 
-In commit files, press `l` on a modified regular file. Mark individual changes
+In commit files, press `l` on an added, modified or deleted regular text
+file. Mark individual changes
 with Space, toggle a hunk with `h`, or all changes with `a`. Use `y` to
 copy a patch or `s` to save for this session. Add more files from the same
 comparison. `Ctrl+X` opens the saved patch for review. Use `a` to apply it
 to clean working files, `r` to reverse it, `y` to copy or `x` to reset.
-The index stays unchanged. Only complete text diffs up to 4,000 rows can be
+The index stays unchanged. Applying part of an addition or reversing part
+of a deletion creates a file containing just the selected lines. The opposite
+direction keeps the unselected lines. Confirmations identify whole-file
+creation and deletion. An ignored or occupied destination blocks creation.
+Only complete text diffs up to 4,000 rows can be
 selected and the combined patch is limited to 512 KiB and 5,000 lines.
 
 For a patch from one non-merge commit on the current branch, use `i` to
