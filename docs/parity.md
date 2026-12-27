@@ -860,3 +860,38 @@ Source elapsed time fell 28% forward and 22% back. LazyGit also varied.
 Changing pages still creates a fresh set of mounted widgets and Textual
 still dispatches each key. Both directions remain well below 90% of
 LazyGit's measured speed.
+
+### Stage and unstage layout after `7e954e0`
+
+On the same second worker, a separate diagnostic counted Textual screen
+layout passes while running seven headless stage/unstage pairs. The status
+widget requested layout for every count change. Skipping this alone left a
+layout per action because the command log also grew. With both changes,
+13 of the 14 actions avoided a full layout. Counts that may wrap and long
+or cleared log output still request layout. [Rendering tests](../tests/test_startup.py)
+cover resize, scrollbar range, wrapped headers and clearing the log.
+
+Four ABBA batches of three sessions with six pairs per session used the
+standard 500-commit fixture and the pinned Linux release. All exited 0.
+A was `7e954e0`, B used the layout change. Numbers are median milliseconds
+across six launches and 36 samples per operation. The first experiment
+that still requested layout took 27.85/33.25 ms to show stage/unstage,
+versus 27.50/31.50 ms for its baseline, and was discarded.
+
+| Endpoint | LazyGit A | Source A | Ratio A | LazyGit B | Source B | Ratio B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Startup | 90.05 | 688.50 | 7.65× | 58.90 | 672.25 | 11.41× |
+| Stage to index | 6.45 | 7.15 | 1.11× | 4.45 | 6.80 | 1.53× |
+| Unstage to index | 7.40 | 8.05 | 1.09× | 5.90 | 8.60 | 1.46× |
+| Stage to status | 10.35 | 28.50 | 2.75× | 7.55 | 27.20 | 3.60× |
+| Unstage to status | 10.85 | 30.50 | 2.81× | 9.40 | 28.25 | 3.01× |
+
+The relative timings varied with host load. This change only affects
+rendering. The index and checkpoint logic stayed the same. A separate
+headless ABBA run measured parent process CPU with `time.process_time()`
+from posting Space until the updated diff passed the paint check in
+`benchmark_actions.py`. Four runs of 20 pairs gave 40 samples per action
+per build. Median CPU fell from 30.98 to 29.76 ms for stage and from
+34.27 to 31.31 ms for unstage. These exclude child CPU and are separate
+from the terminal timings. Status still needs a Git read and a Textual
+frame after publication.

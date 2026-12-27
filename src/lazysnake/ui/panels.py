@@ -13,7 +13,7 @@ from rich.text import Text
 from textual import events
 from textual.binding import BindingType
 from textual.geometry import Region, Size
-from textual.reactive import reactive
+from textual.reactive import Reactive, reactive
 from textual.scroll_view import ScrollView
 from textual.strip import Strip
 from textual.widgets import ListItem, ListView, RichLog, Static
@@ -1635,7 +1635,20 @@ class StatusBar(Static):
         staged = len(snap.staged_files)
         unstaged = len(snap.unstaged_files)
         parts.append(Text(f"\n{staged} staged · {unstaged} unstaged", style="dim"))
-        self.update(Text.assemble(*parts))
+        label = Text.assemble(*parts)
+        previous = self.content
+        if previous == label:
+            return
+        # Auto height changes only when the branch/operation line changes
+        # or a count no longer fits on one line at the current width.
+        layout = True
+        if isinstance(previous, Text):
+            old_header, _, old_counts = previous.plain.rpartition("\n")
+            header, _, counts = label.plain.rpartition("\n")
+            layout = (
+                old_header != header or max(len(counts), len(old_counts)) > self.content_size.width
+            )
+        self.update(label, layout=layout)
 
 
 @bind("preview", DEFAULT_KEYMAP)
@@ -2293,6 +2306,23 @@ class CommandLog(RichLog):
     def __init__(self) -> None:
         super().__init__(id="command-log", markup=False, highlight=False, wrap=True, max_lines=500)
         self.border_title = "Command log"
+
+    virtual_size = Reactive(Size(0, 0))
+
+    def watch_virtual_size(self, old: Size, new: Size) -> None:
+        # RichLog reserves a fixed vertical scrollbar. When appending
+        # lines that fit the current width only its range can change.
+        if (
+            self.is_mounted
+            and self.show_vertical_scrollbar
+            and self.styles.overflow_y == "scroll"
+            and not self.show_horizontal_scrollbar
+            and new.height >= old.height
+            and max(old.width, new.width) <= self.scrollable_content_region.width
+        ):
+            self.vertical_scrollbar.window_virtual_size = new.height
+        else:
+            self.refresh(layout=True)
 
     def write_command(self, command: str, *, ok: bool, detail: str = "") -> None:
         marker = Text("✓ " if ok else "✗ ", style="green" if ok else "red")

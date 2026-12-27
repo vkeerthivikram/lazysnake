@@ -528,3 +528,52 @@ async def test_keyboard_scroll_keeps_range_and_respects_direct_selection(repo, e
         assert [row for row in panel.children if row.has_class("-highlight")] == [
             panel.selected_item
         ]
+
+
+async def test_command_log_scrollbar_tracks_growth_resize_and_clear(repo, eventually):
+    from lazysnake.config import Config
+
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test(size=(125, 42)) as pilot:
+        log = app.command_log
+        await eventually(lambda: log.show_vertical_scrollbar and not app.workers)
+        for i in range(32):
+            log.write_command(f"git test {i}", ok=True)
+        await eventually(lambda: log.scroll_y == log.max_scroll_y > 0)
+        await app.wait_for_refresh()
+        assert log.vertical_scrollbar.window_virtual_size == len(log.lines) == 32
+        assert any("git test 31" in line.text for line in app.screen._compositor.render_strips())
+        await pilot.resize_terminal(70, 30)
+        log.write_output("output " * 80)
+        await eventually(lambda: log.max_scroll_x > 0 and log.scroll_y == log.max_scroll_y)
+        assert log.vertical_scrollbar.window_virtual_size == len(log.lines) > 32
+        log.clear()
+        await eventually(lambda: not log.max_scroll_x and not log.scroll_y)
+        await pilot.resize_terminal(125, 42)
+        log.write_output("after clear")
+        await eventually(lambda: log.vertical_scrollbar.window_virtual_size == 1)
+        await app.wait_for_refresh()
+        assert any("after clear" in line.text for line in app.screen._compositor.render_strips())
+
+
+async def test_status_count_repaint_and_wrapped_header(repo, eventually):
+    from lazysnake.config import Config
+    from lazysnake.git.models import FileEntry, RepoSnapshot
+
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test(size=(125, 42)):
+        bar = app.status_bar
+        await eventually(lambda: bar.content_size.height == 2 and not app.workers)
+        initial = bar.region
+        bar.update_snapshot(
+            RepoSnapshot(branch="main", files=[FileEntry("file", index_status="A")])
+        )
+        await app.wait_for_refresh()
+        assert bar.region == initial
+        assert any(
+            "1 staged · 0 unstaged" in line.text for line in app.screen._compositor.render_strips()
+        )
+        bar.update_snapshot(RepoSnapshot(branch="work/" + "wide" * 18, merging=True))
+        await eventually(lambda: bar.region.height > initial.height)
+        bar.update_snapshot(RepoSnapshot(branch="main"))
+        await eventually(lambda: bar.region.height == initial.height)
