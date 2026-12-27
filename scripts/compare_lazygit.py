@@ -2,9 +2,11 @@
 
 Run with uv run scripts/compare_lazygit.py [--lazygit /path/to/lazygit].
 Startup spans process launch through the first emitted changed line. Stage and
-unstage span sending Space through the new blob appearing in the index. Full
-byte verification, redraw and the interval between actions are outside those
-action timings. With --navigation the fixture has two edited files, and j/k
+unstage span sending Space through the new blob appearing in the index. The separate
+status timings stop when the new Staged changes or Unstaged changes label
+reaches the terminal. These measure the first matching output, not a complete
+screen paint. Verification and settling remain outside the action timings.
+With --navigation the fixture has two edited files, and j/k
 times include the next diff's unique changed text reaching the terminal.
 No existing repository, personal Git config or remote is used.
 """
@@ -115,6 +117,7 @@ async def measure(
     if (await git.run("rev-list", "--count", "HEAD")).strip() != "500":
         raise RuntimeError("Unexpected fixture history")
     samples: dict[str, list[float]] = {"startup": [], "stage": [], "unstage": []}
+    samples.update({"stage-status": [], "unstage-status": []})
     if navigation:
         (repo / "revision.txt").write_text("ZZZZZZ\n", newline="\n")
         samples = {"startup": [], "next": [], "previous": []}
@@ -155,16 +158,25 @@ async def measure(
                 ("unstage", before, after, original),
             ):
                 tty.settle()
+                marker = b"Staged changes" if action == "stage" else b"Unstaged changes"
+                changed = rendered = False
                 start = perf_counter()
                 os.write(master, b" ")
-                while True:
-                    current = index.read_bytes()
-                    if expected in current and previous not in current:
-                        break
+                while not (changed and rendered):
+                    if not changed:
+                        current = index.read_bytes()
+                        if expected in current and previous not in current:
+                            samples[action].append(elapsed(start))
+                            changed = True
                     if perf_counter() - start > 8 or proc.poll() is not None:
-                        raise RuntimeError(f"{command[0]} failed to {action} sample.txt")
-                    tty.poll(0.0004)
-                samples[action].append(elapsed(start))
+                        raise RuntimeError(
+                            f"{command[0]} failed to {action} sample.txt "
+                            f"(index={changed}, status={rendered})"
+                        )
+                    if not (changed and rendered) and tty.poll(0.05 if changed else 0.0004, marker):
+                        if not rendered:
+                            samples[action + "-status"].append(elapsed(start))
+                            rendered = True
                 if await git.run("show", ":sample.txt") != content:
                     raise RuntimeError(f"Incorrect index after {action}")
                 if (repo / "sample.txt").read_bytes() != modified.encode():
@@ -236,7 +248,7 @@ def main() -> None:
             for action, times in samples.items():
                 readings[name].setdefault(action, []).extend(times)
                 print(f"  {action:<8}", ", ".join(f"{t:.1f}" for t in times), flush=True)
-    scope = "j/k to changed line" if args.navigation else "Space to index change"
+    scope = "j/k to changed line" if args.navigation else "Space to index change and status label"
     print(f"Medians in ms (startup to changed line, {scope})")
     for name, results in readings.items():
         print(name, *(f"{key} {statistics.median(vals):.1f}" for key, vals in results.items()))
