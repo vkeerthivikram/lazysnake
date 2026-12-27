@@ -18,6 +18,7 @@ and repair the stash list. The snapshot chain is anchored on
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import shutil
 import stat
@@ -73,6 +74,7 @@ class Snapshot:
     git_state: dict[str, bytes | None] = field(default_factory=dict)
     remove_paths: tuple[str, ...] = ()  # app-created untracked files owned by this action
     move: MovedBranches | None = None
+    index_entries: bytes = b""
     expected: tuple[object, ...] | None = field(default=None, repr=False, compare=False)
 
     def restore_key(self) -> tuple[object, ...]:
@@ -103,7 +105,7 @@ class Snapshot:
             self.head,
             self.head_ref,
             self.index_tree,
-            self.index_data if self.index_tree is None else None,
+            self.index_data if self.index_tree is None else self.index_entries,
             self.worktree_tree,
             tuple(self.stashes),
             tuple(sorted(self.refs.items())),
@@ -134,7 +136,16 @@ async def capture(
             refs_read = reads.create_task(_read_refs(git))
             directory = reads.create_task(git.git_dir(strict=True))
             index = reads.create_task(_index_path(git))
-            conflicts = reads.create_task(git.run("ls-files", "-u"))
+            entries = reads.create_task(
+                git.run(
+                    "ls-files",
+                    "-v",
+                    "--stage",
+                    "--resolve-undo",
+                    "-z",
+                    max_output_bytes=16 * 1024 * 1024,
+                )
+            )
             stash = reads.create_task(read_stashes(git))
     except ExceptionGroup as errors:
         # Callers report the failing Git command and block the mutation.
@@ -148,8 +159,18 @@ async def capture(
     except OSError as err:
         raise _snapshot_error("read index", str(err)) from err
 
-    # An unmerged index has no tree representation; retain its exact bytes.
-    index_tree = None if conflicts.result() else (await git.run("write-tree")).strip()
+    # write-tree omits assume-unchanged, skip-worktree, intent-to-add and
+    # resolve-undo records. Include the logical entries without stat cache
+    # churn. For very large or unmerged indexes compare exact bytes instead.
+    listing, truncated = entries.result()
+    unmerged = listing.startswith(("M ", "m ")) or "\0M " in listing or "\0m " in listing
+    if truncated and not unmerged:
+        first_conflict, _ = await git.run("ls-files", "-u", "-z", max_output_bytes=1)
+        unmerged = bool(first_conflict)
+    index_tree = None if unmerged else (await git.run("write-tree")).strip()
+    index_entries = hashlib.sha256(
+        (index_data or b"") if truncated else listing.encode("utf-8", "surrogateescape")
+    ).digest()
     git_state = _capture_git_state(git_dir)
     stashes = stash.result()
 
@@ -199,6 +220,7 @@ async def capture(
         head_ref=head_ref,
         refs=refs,
         index_data=index_data,
+        index_entries=index_entries,
         git_state=git_state,
         remove_paths=remove_paths,
     )

@@ -900,3 +900,30 @@ async def test_reflog_moves_across_sessions_preserve_index_and_worktree(repo, ev
             if stale:
                 assert repo.git("branch", "--show-current").strip() == "other"
                 break
+
+
+@pytest.mark.parametrize("flag", ["--assume-unchanged", "--skip-worktree", "intent"])
+@pytest.mark.parametrize("redo", [False, True])
+async def test_full_restore_keeps_external_index_flags(repo, flag, redo):
+    repo.write("README.md", "action\n")
+    repo.git("add", "README.md")
+    repo.write("later", "untracked\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await app._refreshed()
+        await app.commit("action").wait()
+        if redo:
+            await app.undo().wait()
+            assert app._redo_stack
+        tree = repo.git("write-tree")
+        if flag == "intent":
+            repo.git("add", "-N", "later")
+        else:
+            repo.git("update-index", flag, "README.md")
+        assert repo.git("write-tree") == tree
+        entries = repo.git("ls-files", "-v", "--stage")
+        head = repo.git("rev-parse", "HEAD")
+        await (app.redo() if redo else app.undo()).wait()
+        assert repo.git("rev-parse", "HEAD") == head
+        assert repo.git("ls-files", "-v", "--stage") == entries
+        assert (repo.root / "later").read_bytes() == b"untracked\n"
