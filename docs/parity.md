@@ -607,3 +607,48 @@ file under sustained input and measure the cost of preparing long diffs.
 Investigate additional layout passes after the status label appears. Keep
 the writer lock, post-action checks and stale patch validation enabled.
 Full-checkpoint raw file reads need separate measurement on large trees.
+
+### Startup profile and full-checkpoint cost
+
+A diagnostic launcher at `7d567e1` recorded six fresh source launches in
+the navigation fixture. Median time importing Textual's App was 165.1 ms.
+Asyncio and the Git runner took 66.9 ms together and the remaining UI
+imports took 59.7 ms. Repository discovery took 3.5 ms. From scheduling
+the first refresh to handing the diff to its widget took 79.0 ms. These
+are instrumented intervals, measured separately from the paired terminal
+benchmark. Waiting up to 16 ms at mount for a first preview made little
+difference in a separate 12-start comparison per build (509.7 versus
+505.9 ms). That change was discarded.
+
+At `de6b911`, ran `scripts/benchmark_actions.py --samples 10 --checkpoints`
+with and without `--extra-files 1000` on the same Linux host. Both runs
+exited 0. They used 500 commits and default CPU affinity. Times are median
+milliseconds. Full capture includes hashing working files before filters.
+Verification measures another full capture and the check for intervening
+edits or ignored path collisions in an unchanged fixture. These measurements
+run after the UI exits. Ordinary staging uses an index-only checkpoint.
+
+| LazySnake operation | 2 tracked files | 1,002 tracked files |
+| --- | ---: | ---: |
+| Unchanged status poll | 4.4 | 6.8 |
+| Forced refresh including paint | 27.3 | 51.9 |
+| Stage including paint | 35.6 | 73.7 |
+| Unstage including paint | 33.8 | 64.0 |
+| Full capture | 34.9 | 74.9 |
+| Capture and verify | 38.9 | 88.4 |
+
+A separate paired run at `de6b911` used CPU affinity 0–1 for all three
+clients to reduce process pressure. The 500-commit index scenario exited
+0 with the same release, 125×42 terminal, six sessions and 18 action
+pairs per client. The host had limited process slots. LazyGit did not
+finish rendering the first diff in some navigation sessions. Those runs
+were excluded. Use the complete six scenarios at `34d9b51` for the earlier
+default-affinity comparison. The two environments should not be pooled.
+
+| Endpoint | LazyGit ms | Source ms | Source ratio | Archive ms | Archive ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single file startup | 93.6 | 437.7 | 4.68× | 629.8 | 6.73× |
+| Stage to index | 5.9 | 10.7 | 1.81× | 11.0 | 1.86× |
+| Unstage to index | 7.6 | 9.5 | 1.25× | 9.2 | 1.21× |
+| Stage to status | 8.7 | 32.2 | 3.70× | 30.2 | 3.47× |
+| Unstage to status | 12.2 | 28.4 | 2.33× | 27.1 | 2.22× |
