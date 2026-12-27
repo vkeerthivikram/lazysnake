@@ -833,3 +833,30 @@ cancellation between reads. Non-wrapping previews now defer Textual strip
 allocation until rows are viewed. The total still includes a file scan,
 row formatting, scroll extent calculation and terminal paint. Startup
 varied considerably and no startup improvement is inferred from this run.
+
+### Keyboard scrolling after `c28318e`
+
+A diagnostic CPU profile of 140 keyboard movements showed repeated
+ListView scroll calculations, layout and rendering. The Files panel now
+updates the selection, ranges and jump history synchronously while
+combining the scroll and highlight work for pending keys on the same page.
+Page crossings and mouse jumps still use the normal ListView path.
+[Input tests](../tests/test_startup.py) check the selected row and preview,
+an immediate stage and undo, ranges and a direct selection before repaint.
+
+On the second Cloud worker, ran eight batches of `--burst --reps 70 --runs 3`
+against the pinned Linux release. A was `c28318e`, B included the scroll
+change. Batch order was ABBA then BAAB. All eight exited 0. Medians in
+milliseconds cover 12 source and 12 LazyGit sessions per build. Each
+direction is one write of 70 keys through the destination's changed line.
+
+| Endpoint | LazyGit A | Source A | Ratio A | LazyGit B | Source B | Ratio B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Startup | 70.90 | 787.95 | 11.11× | 75.35 | 759.75 | 10.08× |
+| Forward | 15.95 | 188.25 | 11.80× | 14.50 | 135.80 | 9.37× |
+| Back | 19.60 | 254.95 | 13.01× | 16.80 | 198.10 | 11.79× |
+
+Source elapsed time fell 28% forward and 22% back. LazyGit also varied.
+Changing pages still creates a fresh set of mounted widgets and Textual
+still dispatches each key. Both directions remain well below 90% of
+LazyGit's measured speed.

@@ -499,3 +499,32 @@ async def test_queued_stage_uses_model_selection_before_row_paint(repo, eventual
         await app.undo().wait()
         assert not repo.git("diff", "--cached")
         assert (repo.root / "d").read_text() == "later edit\n"
+
+
+async def test_keyboard_scroll_keeps_range_and_respects_direct_selection(repo, eventually):
+    from lazysnake.config import Config
+
+    for n in range(40):
+        repo.write(f"row-{n:02}", "work\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test(size=(80, 24)):
+        panel = app.files_panel
+        await eventually(lambda: panel.selected_item and not app.workers)
+        panel.action_mark_range()
+        for _ in range(34):
+            panel.action_cursor_down()
+        assert panel.selected_key() == ("row-34", False)
+        assert panel.marked == {(f"row-{n:02}", False) for n in range(35)}
+        await eventually(lambda: panel.content_region.contains_region(panel.selected_item.region))
+        assert panel.scroll_y > 0
+        panel.action_clear_marks()
+        for _ in range(15):
+            panel.action_cursor_up()
+        assert panel.select_file("row-03", staged=False)
+        await eventually(
+            lambda: "new file: row-03" in "\n".join(r.text for r in app.main_view.lines)
+        )
+        await eventually(lambda: panel.content_region.contains_region(panel.selected_item.region))
+        assert [row for row in panel.children if row.has_class("-highlight")] == [
+            panel.selected_item
+        ]

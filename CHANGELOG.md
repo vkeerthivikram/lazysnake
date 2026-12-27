@@ -73,6 +73,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Combine repeated Files panel scrolling during keyboard navigation while
+  keeping command targets and marked ranges up to date.
+
 - Scroll long previews without building a display cache for every hidden row.
   Large untracked files count omitted lines in blocks and stop scanning when
   another selection takes over. Control characters are shown as escapes.

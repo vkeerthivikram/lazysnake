@@ -100,6 +100,9 @@ class PageNavigation(Generic[T], _Widget):
         else:
             self._load_page(position)
 
+    def _select_from_key(self, position: int) -> None:
+        self.select_position(position)
+
     def _seek(self, start: int, step: int) -> None:
         while 0 <= start < len(self.rows):
             if not isinstance(self.rows[start], str):
@@ -107,7 +110,7 @@ class PageNavigation(Generic[T], _Widget):
                 # switch. Dispatch keyboard moves once, on the current key.
                 if self.on_navigate and self.has_focus:
                     with self.prevent(ListView.Highlighted):
-                        self.select_position(start)
+                        self._select_from_key(start)
                     self.on_navigate()
                 else:
                     self.select_position(start)

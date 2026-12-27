@@ -83,18 +83,6 @@ class FileItem(_TextItem):
         self.staged_view = staged_view
         super().__init__(self._label(tree))
 
-    _highlight_pending = False
-
-    def watch_highlighted(self, value: bool) -> None:
-        """Update selection immediately but style only the last state in a burst."""
-        if not self._highlight_pending:
-            self._highlight_pending = self.call_later(self._paint_highlight)
-
-    def _paint_highlight(self) -> None:
-        self._highlight_pending = False
-        if self.is_attached:
-            super().watch_highlighted(self.highlighted)
-
     def _label(self, tree: bool) -> Text:
         entry, staged_view = self.entry, self.staged_view
         code = entry.display
@@ -458,8 +446,35 @@ class FilesPanel(PagedList[FileRow]):
         self._prior_marks = self.marked.copy()
         self._extend_range()
 
+    _moving = False
+    _paint_from: int | None = None
+
+    def _select_from_key(self, position: int) -> None:
+        # Only keyboard moves dispatch navigation separately. Mouse and
+        # programmatic changes still need ListView's Highlighted message.
+        self._moving = self.page_start <= position < self.page_start + self.page_size
+        try:
+            self.select_position(position)
+        finally:
+            self._moving = False
+
+    def _paint_cursor(self) -> None:
+        old, self._paint_from = self._paint_from, None
+        if old is not None and self.is_attached:
+            with self.prevent(ListView.Highlighted):
+                super().watch_index(old, self.index)
+
     def watch_index(self, old_index: int | None, new_index: int | None) -> None:
-        super().watch_index(old_index, new_index)
+        # ListView measures and scrolls to each highlighted widget. Keep
+        # index, marks and commands synchronous but paint a burst once.
+        if self._moving and old_index is not None and new_index is not None:
+            if self._paint_from is None:
+                self._paint_from = old_index
+                self.call_later(self._paint_cursor)
+        else:
+            if self._paint_from is not None:
+                old_index, self._paint_from = self._paint_from, None
+            super().watch_index(old_index, new_index)
         if self._range_start is not None and new_index is not None:
             self._extend_range()
 
