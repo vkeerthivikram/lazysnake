@@ -8,6 +8,7 @@ It reads ``main_source``, the five panels, ``diff_view``/``main_view``,
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -17,6 +18,7 @@ from textual.widgets import ListView
 
 from lazysnake.git.diff import FileDiff, parse_diff
 from lazysnake.git.history import recent_origin
+from lazysnake.git.index_undo import Stamp, file_id
 from lazysnake.git.log import FORMAT as LOG_FORMAT
 from lazysnake.git.log import parse_log
 from lazysnake.git.runner import Git, GitError
@@ -98,6 +100,74 @@ async def _read_patch(
     return parse_diff(raw, max_rows=MAX_DIFF_ROWS, max_files=1, truncated=truncated)
 
 
+PreviewStamp = tuple[Stamp, Stamp, Stamp | None]
+
+
+class RecentDiffs:
+    """A few small working diffs, scoped to the last status refresh.
+
+    Navigation can revisit a preview while the same index and working
+    file are still present. Mutations always re-read Git independently.
+    """
+
+    def __init__(self) -> None:
+        self.rows: dict[tuple[str, int], tuple[PreviewStamp, FileDiff]] = {}
+
+    async def stamp(self, git: Git, path: str) -> PreviewStamp | None:
+        if "GIT_INDEX_FILE" in os.environ:
+            return None
+        work = git.repo_root / path
+        state = file_id(work)
+        if not state or state[2] > 256 * 1024:
+            return None
+        try:
+            directory = await git.git_dir(strict=True)
+            if directory != git.repo_root / ".git":
+                return None
+            index = file_id(directory / "index")
+            if not index or (directory / "info" / "attributes").exists():
+                return None
+            for parent in work.parents:
+                if (parent / ".gitattributes").exists():
+                    return None
+                if parent == git.repo_root:
+                    break
+        except (OSError, GitError):
+            return None
+        return state, index, file_id(directory / "config")
+
+    async def get(self, git: Git, path: str, context: int) -> FileDiff | None:
+        key = (path, context)
+        row = self.rows.pop(key, None)
+        if row and row[0] == await self.stamp(git, path):
+            self.rows[key] = row
+            return row[1]
+        return None
+
+    async def read(self, git: Git, path: str, staged: bool, context: int) -> list[FileDiff]:
+        if staged:
+            return await read_file_diff(git, path, staged, context)
+        self.rows.pop((path, context), None)
+        before = await self.stamp(git, path)
+        files = await read_file_diff(git, path, staged, context)
+        if (
+            before
+            and len(files) == 1
+            and files[0].path == path
+            and files[0].hunks
+            and not files[0].truncated
+            and (
+                sum(len(h.lines) for h in files[0].hunks) <= 512
+                and len(files[0].to_patch().encode("utf-8", "surrogateescape")) <= 128 * 1024
+                and before == await self.stamp(git, path)
+            )
+        ):
+            if len(self.rows) >= 8:
+                self.rows.pop(next(iter(self.rows)))
+            self.rows[path, context] = before, files[0]
+        return files
+
+
 class MainViewMixin:
     """Renders the main pane for the current panel selection."""
 
@@ -106,6 +176,7 @@ class MainViewMixin:
     if TYPE_CHECKING:
         # App-provided state and infrastructure; app.py is the owner.
         git: Git
+        _recent_diffs: RecentDiffs
         main_source: str
         diff_context: int
         hide_whitespace: bool
@@ -143,6 +214,19 @@ class MainViewMixin:
 
     async def _navigate_files(self) -> None:
         """Paint the cursor with a fast diff, but never hold it for a slow read."""
+        item = self.files_panel.selected_item
+        if (
+            item
+            and not self.hide_whitespace
+            and not item.staged_view
+            and not item.entry.unmerged
+            and not item.entry.untracked
+            and self.diff_view.display
+        ):
+            cached = await self._recent_diffs.get(self.git, item.entry.path, self.diff_context)
+            if cached:
+                self.diff_view.set_diff(cached, reverse=False)
+                return
         fetch = asyncio.create_task(self._main_files())
         try:
             try:
@@ -222,7 +306,9 @@ class MainViewMixin:
                         else render_message("No visible changes · Alt+I shows whitespace")
                     )
                     return
-                files = await read_file_diff(self.git, entry.path, staged, self.diff_context)
+                files = await self._recent_diffs.read(
+                    self.git, entry.path, staged, self.diff_context
+                )
                 if self.diff_context == MAX_DIFF_ROWS and (
                     not files
                     or files[0].truncated
@@ -232,7 +318,9 @@ class MainViewMixin:
                     # actionable patch. Restore the last normal context.
                     self.diff_context = self._normal_context
                     self.notify("Whole file exceeds preview limits. Showing normal context.")
-                    files = await read_file_diff(self.git, entry.path, staged, self.diff_context)
+                    files = await self._recent_diffs.read(
+                        self.git, entry.path, staged, self.diff_context
+                    )
                 if files and files[0].hunks:
                     self.main_view.display = False
                     self.diff_view.display = True

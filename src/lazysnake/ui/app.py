@@ -55,7 +55,7 @@ from lazysnake.ui.actions.remote import RemoteActions
 from lazysnake.ui.actions.search import SearchActions
 from lazysnake.ui.actions.stash import StashActions
 from lazysnake.ui.actions.tags import TagActions
-from lazysnake.ui.actions.views import MainViewMixin, file_stamp
+from lazysnake.ui.actions.views import MainViewMixin, RecentDiffs, file_stamp
 from lazysnake.ui.actions.worktree import WorktreeActions
 from lazysnake.ui.commands import Command, CommandScreen, Shortcuts
 from lazysnake.ui.panels import (
@@ -202,6 +202,7 @@ class LazysnakeApp(
         self._last_snapshot_commit: str | None = None
         self._file_write_lock = asyncio.Lock()
         self._last_status_raw: str | None = None
+        self._recent_diffs = RecentDiffs()
         self._last_preview_stamp: tuple[str, int, int, int, int] | None = None
         self._refresh_running = False
         self._refresh_token = 0
@@ -358,6 +359,7 @@ class LazysnakeApp(
         ):
             # Porcelain still says " M" after another edit of a dirty file.
             # Re-read just that preview, without rebuilding the sidebar.
+            self._recent_diffs = RecentDiffs()
             stamp = self._preview_stamp()
             if stamp != self._last_preview_stamp and self.main_source == "files":
                 self.refresh_main()
@@ -378,6 +380,7 @@ class LazysnakeApp(
                 self._refs_due = loop.time() + REFRESH_REFS_SECONDS
             return
         previous = self.snapshot
+        self._recent_diffs = RecentDiffs()
         self.snapshot = parse_status(data)
         # Porcelain v2 has no merge/bisect headers; on-disk state is the
         # truth. Resolve the real git dir via the runner: in a linked

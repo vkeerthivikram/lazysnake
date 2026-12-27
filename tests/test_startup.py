@@ -299,3 +299,55 @@ async def test_in_place_staging_refresh_updates_selection_and_status(repo, event
             heading = "Staged changes" if staged else "Unstaged changes"
             assert any(heading in strip.text for strip in app.screen._compositor.render_strips())
         assert not repo.git("diff", "--cached")
+
+
+async def test_recent_preview_reuses_only_current_worktree_index_and_context(repo, monkeypatch):
+    from lazysnake.ui.actions import views
+
+    git = Git(repo.root)
+    repo.write("README.md", "first\n")
+    previews = views.RecentDiffs()
+    original = views.read_file_diff
+    calls = []
+
+    async def record(*args):
+        calls.append(args[1])
+        return await original(*args)
+
+    monkeypatch.setattr(views, "read_file_diff", record)
+    (fd,) = await previews.read(git, "README.md", False, 3)
+    assert await previews.get(git, "README.md", 3) is fd
+    assert await previews.get(git, "README.md", 5) is None
+    assert calls == ["README.md"]
+    repo.write("README.md", "second\n")
+    assert await previews.get(git, "README.md", 3) is None
+    await previews.read(git, "README.md", False, 3)
+    repo.git("add", "README.md")
+    assert await previews.get(git, "README.md", 3) is None
+    repo.write("README.md", "third\n")
+    await previews.read(git, "README.md", False, 3)
+    repo.write(".gitattributes", "README.md -diff\n")
+    assert await previews.get(git, "README.md", 3) is None
+
+
+async def test_revisited_patch_never_bypasses_stage_validation(repo, eventually):
+    from lazysnake.config import Config
+
+    for name in ("a", "b"):
+        repo.write(name, "base\n")
+    repo.commit_all("base")
+    repo.write("a", "base\nchosen\n")
+    repo.write("b", "base\nsecond\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.diff_view.current_fd)
+        first = app.diff_view.current_fd
+        await pilot.press("j")
+        await eventually(lambda: app.diff_view.current_fd and app.diff_view.current_fd.path == "b")
+        await pilot.press("k")
+        await eventually(lambda: app.diff_view.current_fd and app.diff_view.current_fd.path == "a")
+        assert app.diff_view.current_fd is first
+        repo.write("a", "base\nreplacement\n")
+        await app.stage_from_diff("hunk").wait()
+        assert repo.git("show", ":a") == "base\n"
+        assert not app._undo_stack
