@@ -75,6 +75,7 @@ class Snapshot:
     remove_paths: tuple[str, ...] = ()  # app-created untracked files owned by this action
     move: MovedBranches | None = None
     index_entries: bytes = b""
+    worktree_bytes: bytes = b""
     expected: tuple[object, ...] | None = field(default=None, repr=False, compare=False)
 
     def restore_key(self) -> tuple[object, ...]:
@@ -107,12 +108,48 @@ class Snapshot:
             self.index_tree,
             self.index_data if self.index_tree is None else self.index_entries,
             self.worktree_tree,
+            self.worktree_bytes,
             tuple(self.stashes),
             tuple(sorted(self.refs.items())),
             tuple(sorted(self.git_state.items())),
             self.remove_paths,
             self.move,
         )
+
+
+async def _worktree_bytes(git: Git, env: dict[str, str]) -> bytes:
+    """Include bytes hidden by clean filters and end-of-line normalization.
+
+    Use the temporary index *after* add, including nonignored untracked
+    files. Git's quoted path format is also the input to --stdin-paths,
+    including embedded tabs and newlines. Never dereference symlinks or
+    descend into submodules. Skip absent sparse-checkout entries.
+    """
+    limit = 32 * 1024 * 1024
+    records, truncated = await git.run(
+        "-c",
+        "core.quotePath=true",
+        "ls-files",
+        "-t",
+        "--stage",
+        env_extra=env,
+        max_output_bytes=limit,
+    )
+    if truncated:
+        raise _snapshot_error("verify files", "File list exceeds the safety limit.")
+    paths = [row.partition("\t")[2] for row in records.split("\n") if row.startswith("H 100")]
+    if not paths:
+        return b""
+    hashes, truncated = await git.run(
+        "hash-object",
+        "--no-filters",
+        "--stdin-paths",
+        input="\n".join(paths) + "\n",
+        max_output_bytes=limit,
+    )
+    if truncated or hashes.count("\n") != len(paths):
+        raise _snapshot_error("verify files", "Incomplete worktree byte comparison.")
+    return hashlib.sha256(hashes.encode("ascii")).digest()
 
 
 async def capture(
@@ -192,6 +229,7 @@ async def capture(
             await git.run("read-tree", "--empty", env_extra=env)
         await git.run("add", "-A", "--", ":/", env_extra=env)
         tree = (await git.run("write-tree", env_extra=env)).strip()
+        raw_digest = await _worktree_bytes(git, env)
     finally:
         tmp_index.unlink(missing_ok=True)
 
@@ -221,6 +259,7 @@ async def capture(
         refs=refs,
         index_data=index_data,
         index_entries=index_entries,
+        worktree_bytes=raw_digest,
         git_state=git_state,
         remove_paths=remove_paths,
     )

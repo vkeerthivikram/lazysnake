@@ -356,7 +356,12 @@ under the writer lock. Undo and redo refuse a changed HEAD, tree, stash, ref set
 or operation state and check for ignored paths that a reset could overwrite.
 The index comparison also checks skip-worktree, assume-unchanged and
 intent-to-add entries. A listing over 16 MiB requires an exact index match.
-This adds work to full snapshots. It cannot lock out another program writing
+Full checkpoints also hash regular working files without clean filters so
+later changes to line endings are visible. A path listing or digest list
+over 32 MiB blocks capture. These hashes guard later edits. The stored
+Git objects still use the configured filters and checkout rules, so restoring
+an earlier version can normalize its line endings. The extra read can be
+costly in large repositories. LazySnake cannot lock out another program writing
 during the operation. Avoid concurrent writers and keep backups of ignored files.
 
 Full checkpoints include HEAD, ref tips, the exact index

@@ -19,7 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   order and hide whitespace in read-only previews.
 - Review GitHub pull request lookups by commit and links to published lines.
 - Restore a branch tip across sessions from its reflog. Full session checkpoints
-  check for later edits, ignored path collisions and changed index flags.
+  check for later edits, including changes hidden by clean filters, ignored
+  path collisions and changed index flags.
 - Measure status output separately from index publication in paired terminal runs.
 
 - Choose Files menu options for copying diffs, excluding files locally and stashing only unstaged edits.

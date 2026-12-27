@@ -927,3 +927,59 @@ async def test_full_restore_keeps_external_index_flags(repo, flag, redo):
         assert repo.git("rev-parse", "HEAD") == head
         assert repo.git("ls-files", "-v", "--stage") == entries
         assert (repo.root / "later").read_bytes() == b"untracked\n"
+
+
+@pytest.mark.parametrize("redo", [False, True])
+async def test_full_restore_preserves_later_bytes_normalized_by_git(repo, redo):
+    repo.write(".gitattributes", "*.md text eol=lf\n")
+    repo.commit_all("normalize")
+    path = repo.write("README.md", "reviewed\n")
+    repo.git("add", "README.md")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await app._refreshed()
+        await app.commit("reviewed").wait()
+        assert app._undo_stack
+        if redo:
+            await app.undo().wait()
+            assert app._redo_stack
+        tip = repo.git("rev-parse", "HEAD")
+        index = repo.git("write-tree")
+        path.write_bytes(b"reviewed\r\n")
+        assert not repo.git("diff", "--", "README.md")
+        await (app.redo() if redo else app.undo()).wait()
+        assert path.read_bytes() == b"reviewed\r\n"
+        assert repo.git("rev-parse", "HEAD") == tip
+        assert repo.git("write-tree") == index
+        assert app._redo_stack if redo else app._undo_stack
+
+
+@pytest.mark.parametrize("name", ["å file.md", 'a\tb"\nc.md'])
+async def test_full_snapshot_includes_untracked_bytes_with_quoted_names(repo, name):
+    repo.write(".gitattributes", "*.md text eol=lf\n")
+    try:
+        path = repo.write(name, "same\n")
+    except OSError:
+        pytest.skip("Filename not supported on this filesystem")
+    git = Git(repo.root)
+    before = await capture(git, None)
+    path.write_bytes(b"same\r\n")
+    after = await capture(git, before.worktree_commit)
+    assert before.worktree_tree == after.worktree_tree
+    assert before.worktree_bytes != after.worktree_bytes
+    assert before.restore_key() != after.restore_key()
+
+
+async def test_incomplete_byte_check_blocks_full_capture(repo, monkeypatch):
+    git = Git(repo.root)
+    run = git.run
+
+    async def partial(*args, **kwargs):
+        if args[0] == "hash-object" and "--stdin-paths" in args:
+            return "", True
+        return await run(*args, **kwargs)
+
+    monkeypatch.setattr(git, "run", partial)
+    with pytest.raises(GitError, match="Incomplete worktree byte comparison"):
+        await capture(git, None)
+    assert not repo.git("status", "--porcelain")

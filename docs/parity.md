@@ -82,7 +82,8 @@ Each is limited to 512 rows and 128 KiB of patch text. The file, index,
 local config metadata and context must still match. This is a display
 optimization only. Hunk and line mutations recheck the actual Git diff.
 See [navigation tests](../tests/test_diff_tools.py). Session
-checkpoints use guarded post-action snapshots. Ctrl+E then Alt+U or Alt+Y
+checkpoints compare raw regular-file bytes as well as normalized trees,
+index entries, refs and operation state against a post-action snapshot. Ctrl+E then Alt+U or Alt+Y
 reviews undo or redo across sessions using the last 500 current-branch reflog
 entries. This moves only the branch tip, leaving the index and worktree intact.
 Detached HEAD, expired records and active operations are excluded. See
