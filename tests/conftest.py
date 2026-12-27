@@ -34,6 +34,8 @@ class RepoHelper:
             cwd=self.root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
         )
         if check and proc.returncode != 0:
             # The live app polls `git status`, which briefly takes
@@ -47,6 +49,8 @@ class RepoHelper:
                         cwd=self.root,
                         capture_output=True,
                         text=True,
+                        encoding="utf-8",
+                        errors="surrogateescape",
                     )
                     if proc.returncode == 0:
                         break
@@ -60,7 +64,7 @@ class RepoHelper:
         target.parent.mkdir(parents=True, exist_ok=True)
         # Byte-exact LF: Windows text mode would translate \n to \r\n,
         # storing CRLF blobs that rebuilt LF patches cannot apply against.
-        target.write_text(content, newline="\n")
+        target.write_text(content, encoding="utf-8", newline="\n")
         return target
 
     def commit_all(self, message: str) -> None:

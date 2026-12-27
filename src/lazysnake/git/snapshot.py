@@ -554,5 +554,15 @@ async def _check_ignored_collisions(git: Git, target: Snapshot) -> None:
         if truncated:
             raise _snapshot_error("restore", "Too many paths to verify ignored files.")
         for path in paths.split("\0"):
-            if path:
-                check(path)
+            if not path:
+                continue
+            # Adding an ignore rule can hide an untracked file already in the
+            # checkpoint. Only accept the very same bytes at a regular path.
+            if tree == target.worktree_tree and key(path) in names:
+                file = _created_path(git.repo_root, path)
+                if file.is_file() and not file.is_symlink():
+                    old = await git.run("rev-parse", "--verify", f"{tree}:{path}")
+                    now = await git.run("hash-object", "--no-filters", "--", path)
+                    if old == now:
+                        continue
+            check(path)

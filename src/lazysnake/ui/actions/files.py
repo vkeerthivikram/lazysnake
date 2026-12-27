@@ -601,7 +601,7 @@ def file_guard(
 
 def _read_optional_text(path: Path) -> tuple[bool, str]:
     try:
-        return True, path.read_text()
+        return True, path.read_bytes().decode("utf-8", "surrogateescape")
     except FileNotFoundError:
         return False, ""
 
@@ -626,10 +626,10 @@ def _atomic_write_text(path: Path, text: str) -> None:
     temporary: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            "w", dir=target.parent, prefix=f".{target.name}.", delete=False
+            "wb", dir=target.parent, prefix=f".{target.name}.", delete=False
         ) as stream:
             temporary = Path(stream.name)
-            stream.write(text)
+            stream.write(text.encode("utf-8", "surrogateescape"))
         if mode is not None:
             temporary.chmod(mode)
         os.replace(temporary, target)

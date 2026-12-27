@@ -222,7 +222,10 @@ async def test_difftool_scopes_staged_and_unstaged_literal_paths(repo):
     with pytest.raises(GitError, match=r"diff\.tool"):
         await DiffTool.read(git)
     repo.git("config", "diff.tool", "localtest")
-    repo.git("config", "difftool.localtest.cmd", 'cat "$LOCAL" "$REMOTE" >> output')
+    # Redirect through the shell so MSYS cat cannot expand [x] as a wildcard.
+    repo.git(
+        "config", "difftool.localtest.cmd", 'cat < "$LOCAL" >> output && cat < "$REMOTE" >> output'
+    )
     tool = await DiffTool.read(git)
     await tool.run(git, ("[x]",), True, None)
     await tool.run(git, ("[x]",), False, None)

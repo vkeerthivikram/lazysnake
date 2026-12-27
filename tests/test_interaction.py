@@ -175,3 +175,16 @@ async def test_cancelled_patch_validation_never_claims_new_paths(repo):
         with pytest.raises(asyncio.CancelledError):
             await task
         assert not app._undo_stack
+
+
+async def test_ignore_undo_rejects_later_hidden_edit(repo):
+    path = repo.write("generated.log", "unchanged\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await app._refreshed()
+        await app.ignore_file(app.snapshot.files[0]).wait()
+        repo.write("generated.log", "later\n")
+        await app.undo().wait()
+        assert path.read_bytes() == b"later\n"
+        assert (repo.root / ".gitignore").read_bytes() == b"/generated.log\n"
+        assert not app._redo_stack

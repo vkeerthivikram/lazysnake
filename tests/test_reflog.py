@@ -217,7 +217,12 @@ async def test_reflog_move_unpublished_range_to_branch(repo, eventually):
         await pilot.press(*"featurebranch", "enter")
         await eventually(lambda: isinstance(app.screen, ConfirmScreen))
         await pilot.press("y")
-        await eventually(lambda: app.snapshot.branch == "featurebranch")
+        await eventually(
+            lambda: (
+                app.snapshot.branch == "featurebranch"
+                and repo.git("rev-parse", "main").strip() == base
+            )
+        )
         assert repo.git("rev-parse", "HEAD").strip() == tip
         assert repo.git("rev-parse", "main").strip() == base
         assert repo.git("status", "--porcelain") == ""
