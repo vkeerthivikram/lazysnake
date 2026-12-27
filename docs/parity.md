@@ -488,3 +488,42 @@ scheduling. Keep real index checks, cancellation cleanup and undo validation
 in place. Repeat paired runs after each change and measure additional
 repository sizes before drawing broader conclusions. Shared cloud CPU load
 varies between sessions. These samples miss the 90% target in every row.
+
+### Larger repositories and visible staging feedback
+
+Repeated the comparison on `181a9d6` in the same environment with the same
+release, terminal, session counts and action counts. The two larger scenarios
+add `--commits 5000 --extra-files 1000` for 1,002 tracked files in total.
+All five comparisons exited 0. Status measures the first matching label,
+while index measures the changed blob ID. Times and elapsed ratios are medians
+and ratios of the reported medians, respectively.
+
+| Scenario and endpoint | LazyGit ms | Source ms | Source ratio | Archive ms | Archive ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single file startup | 84.4 | 720.1 | 8.53× | 781.0 | 9.25× |
+| Stage to index | 6.5 | 10.2 | 1.57× | 9.7 | 1.49× |
+| Unstage to index | 6.7 | 11.0 | 1.64× | 9.7 | 1.45× |
+| Stage to status | 9.6 | 41.3 | 4.30× | 40.4 | 4.21× |
+| Unstage to status | 9.1 | 41.1 | 4.52× | 40.9 | 4.49× |
+| Two files startup | 78.0 | 746.2 | 9.57× | 912.4 | 11.70× |
+| Next to changed line | 8.9 | 19.8 | 2.22× | 21.7 | 2.44× |
+| Previous to changed line | 11.1 | 17.8 | 1.60× | 20.3 | 1.83× |
+| Long diff startup | 84.1 | 682.7 | 8.12× | 863.0 | 10.26× |
+| Next to long diff | 10.1 | 26.7 | 2.64× | 30.0 | 2.97× |
+| Previous to short diff | 8.0 | 23.8 | 2.98× | 27.7 | 3.46× |
+| Larger repository startup | 100.1 | 590.7 | 5.90× | 811.6 | 8.11× |
+| Large stage to index | 8.2 | 12.0 | 1.46× | 12.2 | 1.49× |
+| Large unstage to index | 11.3 | 12.6 | 1.12× | 14.4 | 1.27× |
+| Large stage to status | 12.4 | 46.7 | 3.77× | 44.1 | 3.56× |
+| Large unstage to status | 16.2 | 43.5 | 2.69× | 40.2 | 2.48× |
+| Larger navigation startup | 102.5 | 556.5 | 5.43× | 693.1 | 6.76× |
+| Large next to changed line | 12.9 | 26.4 | 2.05× | 28.1 | 2.18× |
+| Large previous to changed line | 10.6 | 24.9 | 2.35× | 25.6 | 2.42× |
+
+Source staging took another 31 ms between the two median endpoints in
+the smaller repository. The separate ten-sample headless run exited 0,
+with 40.0 ms stage and 38.4 ms unstage including paint, 33.3 ms forced
+refresh and 6.7 ms unchanged poll. One startup after imports took 132.1 ms.
+Even the closest result, large unstage to index at 1.12×, missed the
+90% target. Repeated navigation includes return visits to the same files.
+Measure cold visits separately before generalizing to longer file lists.
