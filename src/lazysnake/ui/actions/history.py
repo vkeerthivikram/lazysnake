@@ -6,7 +6,13 @@ from typing import TYPE_CHECKING
 
 from textual import work
 
-from lazysnake.git.comparison import Change, Comparison, historical_patch, require_clean_path
+from lazysnake.git.comparison import (
+    Change,
+    Comparison,
+    SelectedPatch,
+    historical_patch,
+    require_clean_path,
+)
 from lazysnake.git.difftool import DiffTool
 from lazysnake.git.runner import GitError
 from lazysnake.git.selection import check_worktree_patch, split_tip, verify_destination
@@ -22,11 +28,13 @@ if TYPE_CHECKING:
     from lazysnake.git.models import RepoSnapshot
     from lazysnake.git.rewrite import Replacement
     from lazysnake.git.runner import Git
+    from lazysnake.ui.custom_patch import CustomPatch
     from lazysnake.ui.panels import BranchesPanel, CommitsPanel, StashPanel, TagsPanel
 
 
 class HistoryActions:
     if TYPE_CHECKING:
+        custom_patch: CustomPatch
         git: Git
         snapshot: RepoSnapshot
         config: Config
@@ -369,6 +377,39 @@ class HistoryActions:
             self.notify("HEAD has no commit to compare yet.")
             return
         self.push_screen(ComparisonScreen(self.git, sha, f"HEAD → {name}", head=self.snapshot.oid))
+
+    def action_custom_patch_menu(self) -> None:
+        from lazysnake.ui.custom_patch import PatchReview
+
+        if not self.custom_patch.parts:
+            self.notify(
+                "In commit files, press l to select lines and s to save.", severity="warning"
+            )
+            return
+        try:
+            self.push_screen(PatchReview(self.custom_patch.build()))
+        except ValueError as err:
+            self.notify(str(err), severity="warning")
+
+    @work(exclusive=True, group="action")
+    async def apply_custom_patch(
+        self, patch: SelectedPatch, destination: RepoSnapshot, reverse: bool
+    ) -> None:
+        async def prepare() -> None:
+            await verify_destination(self.git, destination, clean=False)
+            for path in patch.paths:
+                await require_clean_path(self.git, SelectedPatch("", (path,), ()))
+            await check_worktree_patch(self.git, patch, reverse=reverse)
+
+        await self.mutate(
+            "custom patch",
+            "apply",
+            *(["--reverse"] if reverse else []),
+            "--whitespace=nowarn",
+            input=patch.text,
+            prepare=prepare,
+            success="Updated working files",
+        )
 
     def action_reflog(self) -> None:
         from lazysnake.ui.history import ReflogScreen

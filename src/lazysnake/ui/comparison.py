@@ -24,6 +24,8 @@ class ComparisonScreen(PatchScreen):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("y", "copy_path", "Copy path"),
         ("Y", "copy_object", "Copy revision:path"),
+        ("l", "lines", "Select patch lines"),
+        ("ctrl+x", "review_patch", "Review custom patch"),
         ("P", "copy_patch", "Copy file patch"),
         ("m", "message", "Commit message"),
         ("O", "open_default", "Open current working file"),
@@ -52,7 +54,7 @@ class ComparisonScreen(PatchScreen):
     def __init__(
         self, git: Git, target: str, title: str, *, head: str | None = None, direct: bool = False
     ) -> None:
-        hint = "Space mark  a all  w apply  " + (
+        hint = "l lines  Ctrl+X patch  Space mark  a all  w apply  " + (
             "d mode  R reverse" if head else "d discard from commit  s split HEAD"
         )
         hint += "  / filter  ` tree  -/= fold  r restore  c checkout  D tool  Alt+O links"
@@ -380,6 +382,38 @@ class ComparisonScreen(PatchScreen):
             preview.append("File preview truncated", style="yellow")
         self.patch.write(preview or Text("Empty file", "dim"), shrink=False)
         self.patch.scroll_home(animate=False)
+
+    def action_review_patch(self) -> None:
+        self.app.action_custom_patch_menu()
+
+    @work(exclusive=True, group="patch-lines")
+    async def action_lines(self) -> None:
+        from lazysnake.git.diff import parse_diff
+        from lazysnake.ui.custom_patch import PatchLines
+
+        comparison, row = self.comparison, self.selected
+        if not comparison or not row:
+            return
+        try:
+            if row.status != "M":
+                raise ValueError("Choose a modified regular file for partial patches.")
+            patch = await comparison.selected_patch(self.git, (row,))
+            if len(patch.text) > 512 * 1024:
+                raise ValueError("Choose a smaller patch.")
+            files = await asyncio.to_thread(parse_diff, patch.text, max_rows=4000, max_files=2)
+            if (
+                len(files) != 1
+                or files[0].path != row.path
+                or files[0].is_binary
+                or not files[0].hunks
+                or files[0].truncated
+            ):
+                raise ValueError("Choose a complete text patch up to 4,000 rows.")
+        except (ValueError, GitError) as err:
+            self.notify(str(err), severity="warning")
+            return
+        if self.app.screen is self and self.selected == row and self.comparison == comparison:
+            self.app.push_screen(PatchLines(comparison, files[0]))
 
     def action_open_blob(self) -> None:
         if self.selected:

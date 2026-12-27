@@ -67,7 +67,7 @@ def _check_paths(root: Path, patch: SelectedPatch) -> None:
         raise GitError(["apply"], 1, "", str(err)) from err
 
 
-async def check_worktree_patch(git: Git, patch: SelectedPatch) -> None:
+async def check_worktree_patch(git: Git, patch: SelectedPatch, *, reverse: bool = False) -> None:
     await asyncio.to_thread(_check_paths, git.repo_root, patch)
     # Ignored paths are excluded from the undo and redo snapshots.
     try:
@@ -80,7 +80,13 @@ async def check_worktree_patch(git: Git, patch: SelectedPatch) -> None:
     else:
         if ignored:
             raise GitError(["apply"], 1, "", "Cannot undo changes to ignored files.")
-    await git.run("apply", "--check", "--whitespace=nowarn", input=patch.text)
+    await git.run(
+        "apply",
+        "--check",
+        *(["--reverse"] if reverse else []),
+        "--whitespace=nowarn",
+        input=patch.text,
+    )
 
 
 async def split_tip(git: Git, comparison: Comparison, patch: SelectedPatch, message: str) -> str:

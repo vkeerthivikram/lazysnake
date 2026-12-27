@@ -136,6 +136,7 @@ class LazysnakeApp(
         ("rebase_continue", "continue active Git operation", "rebase_continue"),
         ("rebase_abort", "abort active Git operation", "rebase_abort"),
         ("sequencer_skip", "skip current step", "sequencer_skip"),
+        ("custom_patch_menu", "Review custom patch", "custom_patch_menu"),
         ("undo", "undo", "undo"),
         ("redo", "redo", "redo"),
         ("context_down", "less context", "context_down"),
@@ -182,6 +183,9 @@ class LazysnakeApp(
         self.files_filter: str | None = None
         self.commits_filter: str | None = None
         self.submodules: list[str] = []
+        from lazysnake.ui.custom_patch import CustomPatch
+
+        self.custom_patch = CustomPatch()
         self.patch_anchor = None
         self.patch_range: list[Commit] = []
         self._undo_stack: list[Snapshot | IndexChange | StashRename | UpstreamUpdate] = []

@@ -212,6 +212,16 @@ On a committed diff line it looks for an open PR whose branch tip matches HEAD
 and builds a line link. New local lines cannot be linked. Lookup requires
 `gh` with access to the project. Confirm the lookup and browser launch separately.
 
+### Custom patch
+
+In commit files, press `l` on a modified regular file. Mark individual changes
+with Space, toggle a hunk with `h`, or all changes with `a`. Use `y` to
+copy a patch or `s` to save for this session. Add more files from the same
+comparison. `Ctrl+X` opens the saved patch for review. Use `a` to apply it
+to clean working files, `r` to reverse it, `y` to copy or `x` to reset.
+The index stays unchanged. Only complete text diffs up to 4,000 rows can be
+selected and the combined patch is limited to 512 KiB and 5,000 lines.
+
 ### List ranges
 
 In Branches, Tags, Stash, Commits, remotes, worktrees, submodules and
