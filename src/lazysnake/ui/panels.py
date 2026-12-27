@@ -82,6 +82,18 @@ class FileItem(_TextItem):
         self.staged_view = staged_view
         super().__init__(self._label(tree))
 
+    _highlight_pending = False
+
+    def watch_highlighted(self, value: bool) -> None:
+        """Update selection immediately but style only the last state in a burst."""
+        if not self._highlight_pending:
+            self._highlight_pending = self.call_later(self._paint_highlight)
+
+    def _paint_highlight(self) -> None:
+        self._highlight_pending = False
+        if self.is_attached:
+            super().watch_highlighted(self.highlighted)
+
     def _label(self, tree: bool) -> Text:
         entry, staged_view = self.entry, self.staged_view
         code = entry.display

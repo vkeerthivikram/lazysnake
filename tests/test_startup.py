@@ -449,14 +449,53 @@ async def test_navigation_burst_crosses_page_and_returns(repo, eventually):
     async with app.run_test(size=(80, 24)):
         view = app.diff_view
         await eventually(lambda: view.current_fd and not app.workers)
+        panel = app.files_panel
         for key, target in (("j", last), ("k", 0)):
             path = f"file-{target:03}"
             for _ in range(last):
                 app.post_message(Key(key, key))
             await eventually(lambda path=path: view.current_fd and view.current_fd.path == path)
-            assert app.files_panel.selected_key() == (path, False)
+            assert panel.selected_key() == (path, False)
+            await eventually(
+                lambda: (
+                    [child for child in panel.children if child.has_class("-highlight")]
+                    == [panel.selected_item]
+                )
+            )
             await app.wait_for_refresh()
             assert any(
                 f"changed-{target}" in row.text for row in app.screen._compositor.render_strips()
             )
         assert not repo.git("diff", "--cached")
+
+
+async def test_queued_stage_uses_model_selection_before_row_paint(repo, eventually):
+    from textual.events import Key
+
+    from lazysnake.config import Config
+
+    for name in "abcdef":
+        repo.write(name, "base\n")
+    repo.commit_all("six files")
+    for name in "abcdef":
+        repo.write(name, f"edit-{name}\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test():
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        for key in "jjjjk":
+            app.post_message(Key(key, key))
+        app.post_message(Key("space", " "))
+        await eventually(lambda: app.snapshot.staged_files and not app.workers)
+        assert repo.git("diff", "--cached", "--name-only").strip() == "d"
+        panel = app.files_panel
+        await eventually(lambda: panel.selected_key() == ("e", False))
+        await eventually(
+            lambda: (
+                [child for child in panel.children if child.has_class("-highlight")]
+                == [panel.selected_item]
+            )
+        )
+        repo.write("d", "later edit\n")
+        await app.undo().wait()
+        assert not repo.git("diff", "--cached")
+        assert (repo.root / "d").read_text() == "later edit\n"

@@ -714,3 +714,25 @@ counted 143 file-list index notifications and five preview reads for 140
 keys including the initial render. Measure the cost of styling intermediate
 rows before changing input dispatch. Keep every cursor move, range and
 history entry, and verify the destination before staging.
+
+### Coalescing file highlights
+
+On a different Linux Cloud worker with CPython 3.14.11, Git 2.56.1 and
+Textual 8.2.8, four batches ran in baseline, changed, changed, baseline
+order. Each paired three source sessions with the pinned LazyGit release
+using the same 125×42 terminal and `--burst --reps 70` fixture. All exited
+0. The baseline was `d4b5651`. With one pending style update per row,
+the selection changes immediately, while a row visited and left within
+one event-loop turn can skip styling the intermediate state.
+
+| 70-key traversal | Baseline ms | Changed ms | LazyGit in changed batches ms | Changed ratio |
+| --- | ---: | ---: | ---: | ---: |
+| Forward | 298.85 | 206.90 | 19.30 | 10.72× |
+| Back | 360.35 | 250.40 | 19.75 | 12.68× |
+
+These are medians of six one-decimal samples per direction and build.
+The source improvement was about 31% both ways. Timing varied across
+sessions. Keep these results separate from the other worker. Page
+remounting and per-key event processing still need work. Tests cover
+the highlight after crossing pages and queuing Space immediately after
+a direction change, including undo after another edit.
