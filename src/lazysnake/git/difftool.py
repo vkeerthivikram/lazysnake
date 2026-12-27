@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 
@@ -60,6 +61,12 @@ class DiffTool:
             *paths,
             input="",
             timeout=3600,
-            env_extra={"GIT_OPTIONAL_LOCKS": "0"},
+            # Git for Windows starts a shell helper with the literal path as
+            # argv. Disable wildcard expansion at that boundary too, before
+            # the configured diff command sees a different neighboring file.
+            env_extra={
+                "GIT_OPTIONAL_LOCKS": "0",
+                "MSYS": (os.environ.get("MSYS", "") + " noglob").strip(),
+            },
             max_output_bytes=65536,
         )
