@@ -1667,6 +1667,7 @@ class MainView(ScrollView, can_focus=True):
         super().__init__(id="main-view")
         self.locations: dict[str, int] = {}
         self.border_title = "Main"
+        self.file_key: tuple[str, bool, bool] | None = None
         self._rows: list[list[Segment]] = []
         self._strips: dict[int, Strip] = {}
 
@@ -1679,8 +1680,12 @@ class MainView(ScrollView, can_focus=True):
     def lines(self) -> list[Strip]:
         return [self._strip(i) for i in range(len(self._rows))]
 
-    def show(self, renderable: Text | UntrackedPreview) -> None:
+    def show(
+        self, renderable: Text | UntrackedPreview, *, file_key: tuple[str, bool, bool] | None = None
+    ) -> None:
         from lazysnake.ui.diff_render import preview_locations
+
+        self.file_key = file_key
 
         # Preformatted previews never wrap. Keep physical lines and their
         # horizontal extent, allocating Textual strip caches only as needed.

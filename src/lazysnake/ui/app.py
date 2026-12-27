@@ -908,7 +908,14 @@ class LazysnakeApp(
             if self.main_view.display:
                 self.screen.set_focus(self.main_view)
             return
+        if self.main_view.display and self.main_view.file_key == (*item.key, self.hide_whitespace):
+            self.screen.set_focus(self.main_view)
+            return
         if self.hide_whitespace or item.entry.unmerged or item.entry.untracked:
+            # A slow preview can still be replacing the last file's diff.
+            # Give Enter a visible, non-actionable target immediately.
+            if not item.entry.unmerged:
+                self._show_message("Loading preview…")
             self.screen.set_focus(self.main_view)
             return
         # Down followed by Enter can outrun ListView.Highlighted. Invalidate

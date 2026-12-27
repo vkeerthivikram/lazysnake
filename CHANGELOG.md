@@ -62,6 +62,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep Enter, scrolling and Escape on the correct preview when a file
+  is binary or the next untracked file is still loading.
+
 - Attribute repeated conflict lines when the full indexed side matches.
   Find deletions with CRLF markers or no final newline and prefer the
   verified tip when commit times tie.

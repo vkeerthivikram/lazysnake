@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
     from typing import Any
 
+    from rich.text import Text
     from textual.widget import Widget
 
     from lazysnake.git.models import RepoSnapshot
@@ -258,11 +259,21 @@ class MainViewMixin:
                 fetch.cancel()
                 await asyncio.gather(fetch, return_exceptions=True)
 
-    def _show_message(self, message: str) -> None:
+    def _show_readonly(
+        self, content: Text | UntrackedPreview, key: tuple[str, bool, bool] | None = None
+    ) -> None:
+        # Enter may have focused Diff before Git reported a binary file or
+        # a mode change. Escape must still return to the file list.
+        transfer_focus = self.focused is self.diff_view
         self.diff_view.invalidate()
         self.diff_view.display = False
         self.main_view.display = True
-        self.main_view.show(render_message(message))
+        self.main_view.show(content, file_key=key)
+        if transfer_focus:
+            self.main_view.screen.set_focus(self.main_view)
+
+    def _show_message(self, message: str) -> None:
+        self._show_readonly(render_message(message))
 
     async def _main_files(self) -> None:
         item = self.files_panel.selected_item
@@ -281,6 +292,7 @@ class MainViewMixin:
                 self._show_message("Working tree clean. Press ? for actions or 3 for history.")
             return
         entry, staged = item.entry, item.staged_view
+        key = (entry.path, staged, self.hide_whitespace)
         current = self.diff_view.current_fd
         if current is not None and (current.path != entry.path or self.diff_view.reverse != staged):
             self.diff_view.invalidate(keep_rows=True)
@@ -302,26 +314,21 @@ class MainViewMixin:
                 finally:
                     # Cancelling to_thread doesn't stop an in-progress file scan.
                     stop.set()
-                self.diff_view.invalidate()
-                self.diff_view.display = False
-                self.main_view.display = True
-                self.main_view.show(preview)
+                self._show_readonly(preview, key)
             else:
                 if self.hide_whitespace:
                     files = await _read_patch(
                         self.git, entry.path, staged, self.diff_context, ignore_space=True
                     )
-                    self.diff_view.invalidate()
-                    self.diff_view.display = False
-                    self.main_view.display = True
-                    self.main_view.show(
+                    self._show_readonly(
                         render_file_diffs(
                             files,
                             note="Ignoring whitespace · Alt+I full diff",
                             renderer=self.renderer,
                         )
                         if files
-                        else render_message("No visible changes · Alt+I shows whitespace")
+                        else render_message("No visible changes · Alt+I shows whitespace"),
+                        key,
                     )
                     return
                 files = await self._recent_diffs.read(
@@ -344,14 +351,12 @@ class MainViewMixin:
                     self.diff_view.display = True
                     self.diff_view.set_diff(files[0], reverse=staged)
                 else:
-                    self.diff_view.invalidate()
-                    self.diff_view.display = False
-                    self.main_view.display = True
-                    self.main_view.show(
-                        render_file_diffs(files, note="no hunks (rename/mode/binary change)")
+                    self._show_readonly(
+                        render_file_diffs(files, note="no hunks (rename/mode/binary change)"),
+                        key,
                     )
         except GitError as err:
-            self._show_message(f"diff failed: {err}")
+            self._show_readonly(render_message(f"diff failed: {err}"), key)
 
     async def _main_branches(self) -> None:
         item = self.branches_panel.selected_item

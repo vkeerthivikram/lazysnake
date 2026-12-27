@@ -252,3 +252,121 @@ async def test_ranges_cross_pages_shrink_and_reset_on_filter(repo, eventually):
         await pilot.press("alt+z", "y")
         await eventually(lambda: app.clipboard == app.branches_panel.selected_item.branch.name)
         assert not app._undo_stack
+
+
+async def test_enter_during_untracked_read_leaves_actionable_diff(repo, eventually, monkeypatch):
+    from threading import Event
+
+    from lazysnake.ui.actions import views
+
+    repo.write("README.md", "tracked change\n")
+    repo.write("untracked", "destination\n" * 120)
+    started, release = Event(), Event()
+    original = views._read_untracked_preview
+
+    def slow_read(root, path, stop):
+        started.set()
+        if not release.wait(20):
+            raise TimeoutError("preview not released")
+        return original(root, path, stop)
+
+    monkeypatch.setattr(views, "_read_untracked_preview", slow_read)
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test() as pilot:
+        try:
+            await eventually(lambda: app.diff_view.current_fd is not None and not app.workers)
+            await pilot.press("j")
+            await eventually(started.is_set)
+            await pilot.press("enter")
+            await eventually(lambda: app.main_view.display and app.focused is app.main_view)
+            assert app.diff_view.current_fd is None and not app.diff_view.display
+        finally:
+            release.set()
+        await eventually(lambda: app.main_view.max_scroll_y > 10)
+        await pilot.press("j")
+        await eventually(lambda: app.main_view.scroll_y > 0)
+        await pilot.press("escape")
+        await eventually(lambda: app.focused is app.files_panel)
+        assert not repo.git("diff", "--cached")
+
+
+async def test_enter_on_binary_change_keeps_readonly_preview(repo, eventually, monkeypatch):
+    file = repo.write("binary", "old\n")
+    repo.commit_all("add file")
+    file.write_bytes(b"\x00new\x00")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.main_view.display and app.main_view.lines and not app.workers)
+        calls = []
+        original = app.refresh_main
+
+        def observe(**options):
+            calls.append(options)
+            return original(**options)
+
+        monkeypatch.setattr(app, "refresh_main", observe)
+        await pilot.press("enter")
+        await eventually(lambda: not app.workers)
+        assert not calls
+        assert app.focused is app.main_view and app.main_view.display
+        assert not app.diff_view.display and app.diff_view.current_fd is None
+        await pilot.press("escape")
+        await eventually(lambda: app.focused is app.files_panel)
+        assert not repo.git("diff", "--cached")
+
+
+async def test_enter_before_binary_detection_transfers_focus_to_preview(
+    repo, eventually, monkeypatch
+):
+    import asyncio
+
+    from lazysnake.ui.actions import views
+
+    binary = repo.write("second", "old\n")
+    repo.commit_all("add second file")
+    repo.write("README.md", "edited\n")
+    binary.write_bytes(b"\x00new")
+    started, release = asyncio.Event(), asyncio.Event()
+    original = views.read_file_diff
+
+    async def wait_for_file(git, path, staged, context):
+        if path == "second":
+            started.set()
+            await release.wait()
+        return await original(git, path, staged, context)
+
+    monkeypatch.setattr(views, "read_file_diff", wait_for_file)
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test() as pilot:
+        try:
+            await eventually(lambda: app.diff_view.current_fd and not app.workers)
+            await pilot.press("j")
+            await eventually(started.is_set)
+            await pilot.press("enter")
+            await eventually(lambda: app.focused is app.diff_view)
+            assert app.diff_view.current_fd is None
+        finally:
+            release.set()
+        await eventually(lambda: app.main_view.display and app.focused is app.main_view)
+        assert not app.diff_view.display and not repo.git("diff", "--cached")
+        await pilot.press("escape")
+        await eventually(lambda: app.focused is app.files_panel)
+
+
+async def test_enter_keeps_failed_filtered_preview_visible(repo, eventually, monkeypatch):
+    from lazysnake.git.runner import GitError
+    from lazysnake.ui.actions import views
+
+    async def fail(*args, **kwargs):
+        raise GitError(["diff"], 1, "", "test read failed")
+
+    monkeypatch.setattr(views, "_read_patch", fail)
+    repo.write("README.md", "change\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60, ignore_whitespace=True))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.main_view.lines and not app.workers)
+        await pilot.press("enter")
+        await eventually(lambda: app.focused is app.main_view)
+        assert "diff failed" in "\n".join(line.text for line in app.main_view.lines)
+        await pilot.press("escape")
+        await eventually(lambda: app.focused is app.files_panel)
