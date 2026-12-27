@@ -1670,6 +1670,7 @@ class MainView(ScrollView, can_focus=True):
         self.file_key: tuple[str, bool, bool] | None = None
         self._rows: list[list[Segment]] = []
         self._strips: dict[int, Strip] = {}
+        self._paint: tuple[int, int, int, Style] | None = None
 
     def _strip(self, index: int) -> Strip:
         if index not in self._strips:
@@ -1703,14 +1704,38 @@ class MainView(ScrollView, can_focus=True):
             self._rows = list(Segment.split_lines(segments))
             width = max((sum(seg.cell_length for seg in row) for row in self._rows), default=0)
         self._strips.clear()
-        self.virtual_size = Size(width, len(self._rows))
+        size = Size(width, len(self._rows))
+        # With a fixed vertical scrollbar, changing a short line for many
+        # short lines changes the range but no widget geometry.
+        if (
+            self.is_mounted
+            and self.show_vertical_scrollbar
+            and self.styles.overflow_y == "scroll"
+            and not self.show_horizontal_scrollbar
+            and self.scroll_offset == (0, 0)
+            and max(width, self.virtual_size.width) <= self.scrollable_content_region.width
+        ):
+            self.set_reactive(MainView.virtual_size, size)
+            self.vertical_scrollbar.window_virtual_size = size.height
+        else:
+            self.virtual_size = size
         self.scroll_home(animate=False, immediate=True)
         self.refresh()
 
-    def render_line(self, y: int) -> Strip:
+    def _paint_state(self) -> tuple[int, int, int, Style]:
         x, top = self.scroll_offset
-        width = self.scrollable_content_region.width
-        style = self.rich_style
+        return x, top, self.scrollable_content_region.width, self.rich_style
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        # As in DiffView, share ancestor style resolution within one frame.
+        self._paint = self._paint_state()
+        try:
+            return super().render_lines(crop)
+        finally:
+            self._paint = None
+
+    def render_line(self, y: int) -> Strip:
+        x, top, width, style = self._paint or self._paint_state()
         if top + y >= len(self._rows):
             return Strip.blank(width, style)
         return self._strip(top + y).crop_extend(x, x + width, style).apply_style(style)

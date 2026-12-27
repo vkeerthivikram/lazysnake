@@ -370,3 +370,43 @@ async def test_enter_keeps_failed_filtered_preview_visible(repo, eventually, mon
         assert "diff failed" in "\n".join(line.text for line in app.main_view.lines)
         await pilot.press("escape")
         await eventually(lambda: app.focused is app.files_panel)
+
+
+async def test_preview_changes_height_without_stale_scrollbars(repo, eventually):
+    repo.write("a", "short preview\n")
+    repo.write("b", "tall preview\n" * 160)
+    repo.write("c", "wide preview " * 24 + "\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test(size=(125, 42)) as pilot:
+        view = app.main_view
+
+        async def check(name, horizontal, vertical):
+            await eventually(
+                lambda: (
+                    view.file_key == (name, False, False)
+                    and view.show_horizontal_scrollbar == horizontal
+                    and bool(view.max_scroll_y) == vertical
+                    and view.vertical_scrollbar.window_virtual_size == len(view.lines)
+                )
+            )
+            await app.wait_for_refresh()
+            assert view.scroll_offset == (0, 0)
+            assert view._paint is None
+            assert any(
+                f"new file: {name}" in row.text for row in app.screen._compositor.render_strips()
+            )
+
+        await check("a", False, False)
+        await pilot.press("j")
+        await check("b", False, True)
+        await pilot.press("k")
+        await check("a", False, False)
+        await pilot.press("j", "j")
+        await check("c", True, False)
+        await pilot.resize_terminal(80, 24)
+        await pilot.press("k")
+        await check("b", False, True)
+        await pilot.press("enter", "end")
+        await eventually(lambda: view.scroll_y > 0)
+        await pilot.press("escape", "k")
+        await check("a", False, False)

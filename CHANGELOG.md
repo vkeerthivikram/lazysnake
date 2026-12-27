@@ -80,6 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Repaint short and tall file previews without a full layout when only
+  the range of a fixed scrollbar changes.
+
 - Format untracked previews and measure their width in the cancellable
   file reader. Keep wide characters aligned and expand ASCII tabs directly.
 

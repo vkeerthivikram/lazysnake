@@ -213,6 +213,9 @@ class MainViewMixin:
         if navigating and self.main_source == "files" and self.diff_view.current_fd:
             await self._navigate_files()
             return
+        if navigating and self.main_source == "files" and self.main_view.display:
+            await self._paint_together(self.main_view, self._main_files())
+            return
         if self.main_source != "files":
             self.diff_view.display = False
             self.main_view.display = True
