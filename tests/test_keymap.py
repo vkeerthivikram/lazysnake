@@ -18,6 +18,7 @@ def test_defaults_cover_every_action() -> None:
         "StashPanel",
         "TagsPanel",
         "DiffView",
+        "MainView",
     ):
         cls = getattr(panels, name)
         panel = {
@@ -27,6 +28,7 @@ def test_defaults_cover_every_action() -> None:
             "StashPanel": "stash",
             "TagsPanel": "tags",
             "DiffView": "diff",
+            "MainView": "preview",
         }[name]
         for entry in cls.ACTIONS:
             action_id = entry[0]
@@ -123,6 +125,7 @@ def test_every_bound_action_resolves_to_a_method() -> None:
         (panels.StashPanel, "stash"),
         (panels.TagsPanel, "tags"),
         (panels.DiffView, "diff"),
+        (panels.MainView, "preview"),
         (LazysnakeApp, "global"),
     ]
     for cls, panel in targets:

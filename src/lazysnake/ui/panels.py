@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar, TypeVar
 
+from rich.cells import cell_len
+from rich.markup import escape
 from rich.text import Text
-from textual.widgets import Label, ListItem, ListView, RichLog, Static
+from textual import events
+from textual.binding import BindingType
+from textual.geometry import Size
+from textual.reactive import reactive
+from textual.scroll_view import ScrollView
+from textual.strip import Strip
+from textual.widgets import ListItem, ListView, RichLog, Static
 
 from lazysnake.git.branch import Branch
 from lazysnake.git.diff import FileDiff, LineKind, PatchLine
@@ -15,17 +23,32 @@ from lazysnake.git.models import FileEntry, RepoSnapshot
 from lazysnake.git.stash import StashEntry
 from lazysnake.git.tags import Tag
 from lazysnake.keymap import Keymap, bind
-from lazysnake.ui.diff_render import num_column
+from lazysnake.ui.diff_render import append_patch_line
+from lazysnake.ui.file_tree import (
+    FILTERS,
+    STAGED,
+    Directory,
+    FileFilter,
+    FileRow,
+    FolderKey,
+    file_group,
+    groups,
+    parents,
+    tree_rows,
+)
+from lazysnake.ui.paged import PagedList, PageNavigation
 
 if TYPE_CHECKING:
+    from lazysnake.git.history import FileRevision
     from lazysnake.ui.app import LazysnakeApp
+    from lazysnake.ui.diff_tools import ChangedPath
 
 DEFAULT_KEYMAP = Keymap.defaults()
 
 STAGED_STYLE = "rgb(63,185,80)"  # green
 UNSTAGED_STYLE = "rgb(227,179,65)"  # yellow
 UNTRACKED_STYLE = "rgb(248,113,113)"  # red
-HEADER_STYLE = "dim bold"
+
 CONFLICT_STYLE = "bold red"
 
 PANEL_BORDER = "round $panel"
@@ -33,13 +56,34 @@ PANEL_BORDER_FOCUS = "round $accent"
 MAX_DIFF_ROWS = 2000
 
 
-class FileItem(ListItem):
+class _TextItem(ListItem):
+    """Render a row directly to avoid mounting a second widget for every line."""
+
+    DEFAULT_CSS = "_TextItem { text-wrap: nowrap; text-overflow: clip; }"
+
+    def __init__(self, text: Text) -> None:
+        super().__init__()
+        # Auto width is capped at the viewport by ListView. Measure the
+        # longest physical line so the whole label is reachable with H/L.
+        text.expand_tabs()
+        self.styles.width = max(map(cell_len, text.plain.split("\n")))
+        self._text = text
+
+    def render(self) -> Text:
+        return self._text
+
+
+class FileItem(_TextItem):
     """A file row; ``staged_view`` says which side of the index it represents."""
 
-    def __init__(self, entry: FileEntry, *, staged_view: bool) -> None:
+    def __init__(self, entry: FileEntry, *, staged_view: bool, tree: bool = False) -> None:
         self.entry = entry
         self.staged_view = staged_view
-        code = entry.display if not staged_view else f"{entry.display[0]} "
+        code = entry.display
+        if staged_view:
+            code = f"{code[0]} "
+        elif entry.staged:
+            code = f" {code[1]}"
         style = (
             STAGED_STYLE
             if staged_view
@@ -47,9 +91,13 @@ class FileItem(ListItem):
         )
         if entry.unmerged:
             style = CONFLICT_STYLE
-        name = entry.path if entry.orig_path is None else f"{entry.orig_path} → {entry.path}"
-        text = Text.assemble((f"{code:<2}", style), (" ", ""), (name, style))
-        super().__init__(Label(text))
+        path = entry.path.rstrip("/")
+        name = path.rpartition("/")[2] if tree else entry.path
+        if entry.orig_path is not None:
+            name = f"{entry.orig_path} → {name}"
+        indent = "  " * path.count("/") if tree else ""
+        text = Text.assemble((f"{indent}{code:<2} ", style), (name, style))
+        super().__init__(text)
 
     @property
     def key(self) -> tuple[str, bool]:
@@ -57,7 +105,7 @@ class FileItem(ListItem):
 
 
 @bind("files", DEFAULT_KEYMAP)
-class FilesPanel(ListView):
+class FilesPanel(PagedList[FileRow]):
     """Panel 1: staged and unstaged files, lazygit style."""
 
     if TYPE_CHECKING:
@@ -66,89 +114,478 @@ class FilesPanel(ListView):
         app: LazysnakeApp
 
     ACTIONS: ClassVar[list[tuple[str, str]]] = [
+        *PagedList.PAN_ACTIONS,
         ("toggle_stage", "stage/unstage"),
         ("toggle_stage_all", "stage all"),
+        ("mark_file", "mark file"),
+        ("mark_range", "start / finish file range"),
+        ("range_down", "extend file range down"),
+        ("range_up", "extend file range up"),
+        ("filter_status", "filter by status"),
+        ("jump_file", "jump to a changed path"),
+        ("difftool", "open external diff tool"),
+        ("clear_marks", "clear marked files"),
+        ("stash_files", "stash selected paths"),
         ("commit", "commit"),
+        ("editor_commit", "commit in configured Git editor"),
+        ("skip_hooks", "commit without pre-commit and commit-msg hooks"),
+        ("fixup_base", "find base commit for staged fixup"),
         ("amend", "amend"),
         ("discard", "discard"),
+        ("upstream_reset", "reset to tracked upstream"),
+        ("worktree_reset", "reset working tree or index"),
+        ("open_default", "open working file in default application"),
         ("stash", "stash"),
         ("stash_message", "stash w/ message"),
+        ("stash_options", "stash options"),
         ("ignore", "ignore"),
+        ("ignore_options", "ignore or exclude locally"),
         ("copy_path", "copy path"),
+        ("copy_options", "copy name, path or diff"),
         ("open_editor", "open in editor"),
         ("resolve_ours", "keep ours"),
         ("resolve_theirs", "keep theirs"),
         ("resolve_union", "keep both"),
-        ("enter_entry", "enter submodule"),
+        ("enter_entry", "open diff / conflict / submodule or toggle folder"),
+        ("toggle_tree", "toggle file tree"),
+        ("collapse_all", "collapse all folders"),
+        ("expand_all", "expand all folders"),
+        ("tree_left", "collapse folder or go to parent"),
+        ("tree_right", "expand folder or go to first child"),
+        ("file_history", "file history"),
+        ("blame", "blame"),
         ("filter", "filter"),
     ]
 
     def __init__(self) -> None:
         super().__init__(id="files-panel")
+        self.marked: set[tuple[str, bool]] = set()
+        self._range_start: int | None = None
+        self._prior_marks: set[tuple[str, bool]] = set()
+        self.status_filter = FILTERS[0]
+        self.tree_mode = False
+        self._collapsed: set[FolderKey] = set()
+        self._filter_text: str | None = None
+        self._filtered_collapsed: set[FolderKey] = set()
+        self._title = "1 Files"
         self.border_title = "1 Files"
 
     @property
     def selected_item(self) -> FileItem | None:
         return _selected(self, FileItem)
 
+    @property
+    def selected_directory(self) -> Directory | None:
+        row = self.rows[self.position] if self.position is not None else None
+        return row if isinstance(row, Directory) else None
+
+    @property
+    def _location(self) -> tuple[str, str] | None:
+        if folder := self.selected_directory:
+            return folder.key
+        if item := self.selected_item:
+            return file_group(item.entry, item.staged_view), item.entry.path
+        return None
+
+    @property
+    def _folded(self) -> set[FolderKey]:
+        return self._filtered_collapsed if self._filter_text else self._collapsed
+
+    def render_item(self, row: FileRow) -> ListItem:
+        if isinstance(row, Directory):
+            indent = "  " * row.path.count("/")
+            marker = "▸" if row.collapsed else "▾"
+            label = f"{indent}{marker} {row.path.rpartition('/')[2]}/"
+            return _TextItem(Text(label, style="bold cyan"))
+        item = FileItem(row[0], staged_view=row[1], tree=self.tree_mode)
+        item.set_class(item.key in self.marked, "marked")
+        return item
+
+    def row_key(self, row: FileRow) -> tuple[str, bool] | FolderKey:
+        if isinstance(row, Directory):
+            return row.key
+        return row[0].path, row[1]
+
+    def select_file(self, path: str, *, staged: bool, reveal: bool = True) -> bool:
+        # An explicit jump (for example from grep) may cross a folded folder.
+        if reveal and self.status_filter != FILTERS[0]:
+            for entry in self.app.snapshot.files:
+                if entry.path == path and (entry.staged if staged else entry.unstaged):
+                    if not self.status_filter.includes(entry, staged):
+                        self.status_filter = FILTERS[0]
+                        self._rebuild()
+                    break
+        if self.tree_mode and self._folded:
+            for entry in self.app.snapshot.files:
+                if entry.path == path and (entry.staged if staged else entry.unstaged):
+                    keys = set(parents(file_group(entry, staged), path))
+                    if self._folded.intersection(keys):
+                        self._folded.difference_update(keys)
+                        self._rebuild()
+                    break
+        for position, row in enumerate(self.rows):
+            if isinstance(row, tuple) and self.row_key(row) == (path, staged):
+                self.select_position(position)
+                return True
+        return False
+
     def set_files(self, files: list[FileEntry], *, filter_text: str | None = None) -> None:
-        previous = self.selected_item.key if self.selected_item else None
-        self.clear()
-        needle = (filter_text or "").lower()
-        if needle:
-            files = [f for f in files if needle in f.path.lower()]
-        self.border_title = "1 Files" + (f"  /{filter_text}/" if needle else "")
+        previous = self.selected_item
+        location = self._location if self.tree_mode else None
+        changed_filter = filter_text != self._filter_text
+        if changed_filter:
+            self._filter_text = filter_text
+            self._filtered_collapsed.clear()
+        self._title = "1 Files · tree" if self.tree_mode else "1 Files"
+        if self.status_filter != FILTERS[0]:
+            self._title += f" · {self.status_filter.title}"
+        if filter_text:
+            self._title += f"  /{escape(filter_text)}/"
 
-        staged = [f for f in files if f.staged]
-        unstaged = [f for f in files if f.unstaged and not f.staged]
-        conflicts = [f for f in files if f.unmerged]
+        rows: list[FileRow | str] = []
+        for title, entries in groups(files, filter_text):
+            if self.status_filter != FILTERS[0]:
+                entries = [
+                    entry
+                    for entry in entries
+                    if self.status_filter.includes(entry, title == STAGED)
+                ]
+            if entries:
+                rows.append(title)
+                if self.tree_mode:
+                    rows.extend(tree_rows(title, entries, self._folded))
+                else:
+                    rows.extend((entry, title == STAGED) for entry in entries)
+        # A filtered or folded mark must never stage a hidden file.
+        if self.marked:
+            self.marked.intersection_update(
+                (row[0].path, row[1])
+                for row in rows
+                if isinstance(row, tuple) and not row[0].unmerged
+            )
+        if rows != self.rows:
+            self._range_start = None
+        filtered = filter_text or self.status_filter != FILTERS[0]
+        self.set_rows(rows or ["(no matches)" if filtered else "(no changes)"])
+        self._update_marks()
+        if self.tree_mode and filter_text and changed_filter and self.selected_item is None:
+            first = next((i for i, row in enumerate(rows) if isinstance(row, tuple)), None)
+            if first is not None:
+                self.select_position(first)
+            return
+        if location and self._folded:
+            for key in parents(*location):
+                if key in self._folded and self._select_folder(key):
+                    return
+        # Keep Space moving through the same group instead of immediately
+        # offering to undo the file that just crossed the index.
+        if previous and (not self.selected_item or self.selected_item.key != previous.key):
+            side = previous.staged_view
+            candidates = [
+                (i, row[0].path)
+                for i, row in enumerate(rows)
+                if isinstance(row, tuple) and row[1] == side and not row[0].unmerged
+            ]
+            if candidates and not previous.entry.unmerged:
+                following = next(
+                    (i for i, path in candidates if path >= previous.entry.path), candidates[-1][0]
+                )
+                self.select_position(following)
+            elif not previous.entry.unmerged:
+                self.select_file(previous.entry.path, staged=not side, reveal=False)
 
-        rows: list[ListItem] = []
-        if conflicts:
-            rows.append(_header("Conflicts"))
-            rows.extend(FileItem(f, staged_view=False) for f in conflicts)
-        if staged:
-            rows.append(_header("Staged changes"))
-            rows.extend(FileItem(f, staged_view=True) for f in staged)
-        if unstaged:
-            rows.append(_header("Unstaged changes"))
-            rows.extend(FileItem(f, staged_view=False) for f in unstaged)
-        if not rows:
-            rows.append(_header("(no matches)" if needle else "(no changes)"))
+    def _rebuild(self) -> None:
+        self.set_files(self.app.snapshot.files, filter_text=self._filter_text)
 
-        for row in rows:
-            self.append(row)
+    def _select_folder(self, key: FolderKey) -> bool:
+        for position, row in enumerate(self.rows):
+            if isinstance(row, Directory) and row.key == key:
+                self.select_position(position)
+                return True
+        return False
 
-        restore = None
-        for i, row in enumerate(rows):
-            if isinstance(row, FileItem) and row.key == previous:
-                restore = i
-                break
-        if restore is None:
-            restore = next((i for i, r in enumerate(rows) if isinstance(r, FileItem)), None)
-        self.index = restore
+    def action_toggle_tree(self) -> None:
+        directory = self.selected_directory
+        self.tree_mode = not self.tree_mode
+        if self.tree_mode and self._folded:
+            for row in self.rows:
+                if isinstance(row, tuple) and self.row_key(row) in self.marked:
+                    self._folded.difference_update(parents(file_group(*row), row[0].path))
+            if item := self.selected_item:
+                group = file_group(item.entry, item.staged_view)
+                self._folded.difference_update(parents(group, item.entry.path))
+        self._rebuild()
+        if directory:
+            for pos, row in enumerate(self.rows):
+                if (
+                    isinstance(row, tuple)
+                    and file_group(*row) == directory.group
+                    and row[0].path.startswith(directory.path + "/")
+                ):
+                    self.select_position(pos)
+                    break
+
+    def action_collapse_all(self) -> None:
+        self.tree_mode = True
+        # Include descendants of already folded folders as well.
+        for group, entries in groups(self.app.snapshot.files, self._filter_text):
+            for entry in entries:
+                self._folded.update(parents(group, entry.path))
+        self._rebuild()
+
+    def action_expand_all(self) -> None:
+        self.tree_mode = True
+        self._folded.clear()
+        self._rebuild()
+
+    def action_tree_left(self) -> None:
+        if not self.tree_mode or not (location := self._location):
+            return
+        if (folder := self.selected_directory) and not folder.collapsed:
+            self.action_enter_entry()
+            return
+        group, path = location
+        self._select_folder((group, path.rstrip("/").rpartition("/")[0]))
+
+    def action_tree_right(self) -> None:
+        if folder := self.selected_directory:
+            if folder.collapsed:
+                self.action_enter_entry()
+            else:
+                self.action_cursor_down()
+
+    def _update_marks(self) -> None:
+        title = self._title
+        if self._range_start is not None:
+            title += " · range"
+        if self.marked:
+            verb = "unstage" if next(iter(self.marked))[1] else "stage"
+            title += f" · {verb} {len(self.marked)} marked"
+        self.border_title = title
+        for item in self.children:
+            if isinstance(item, FileItem):
+                item.set_class(item.key in self.marked, "marked")
+
+    def action_mark_file(self) -> None:
+        item = self.selected_item
+        if item is None or item.entry.unmerged:
+            return
+        if self.marked and item.staged_view != next(iter(self.marked))[1]:
+            self.app.notify("Mark files on one side at a time. Esc clears marks.")
+            return
+        self._range_start = None
+        self.marked.symmetric_difference_update({item.key})
+        self._update_marks()
+
+    def action_mark_range(self) -> None:
+        if self._range_start is not None:
+            self._range_start = None
+            self._update_marks()
+            return
+        item = self.selected_item
+        if not item or item.entry.unmerged or self.position is None:
+            return
+        if self.marked and item.staged_view != next(iter(self.marked))[1]:
+            self.app.notify("Mark files on one side at a time. Esc clears marks.")
+            return
+        self._range_start = self.position
+        self._prior_marks = self.marked.copy()
+        self._extend_range()
+
+    def watch_index(self, old_index: int | None, new_index: int | None) -> None:
+        super().watch_index(old_index, new_index)
+        if self._range_start is not None and new_index is not None:
+            self._extend_range()
+
+    def _extend_range(self) -> None:
+        anchor, cursor = self._range_start, self.position
+        if anchor is None or cursor is None:
+            return
+        first = self.rows[anchor]
+        if not isinstance(first, tuple):
+            return
+        # Page headings and folders have no pathspec. Never turn an
+        # unstaged range into a mixed operation as the cursor crosses groups.
+        self.marked = self._prior_marks.union(
+            (row[0].path, row[1])
+            for row in self.rows[min(anchor, cursor) : max(anchor, cursor) + 1]
+            if isinstance(row, tuple) and row[1] == first[1] and not row[0].unmerged
+        )
+        self._update_marks()
+
+    def _range_move(self, direction: int) -> None:
+        if self._range_start is None:
+            self.action_mark_range()
+        if self._range_start is None or self.position is None:
+            return
+        cursor = self.position + direction
+        while 0 <= cursor < len(self.rows):
+            row = self.rows[cursor]
+            if isinstance(row, tuple):
+                if not row[0].unmerged and row[1] == next(iter(self.marked))[1]:
+                    self.select_position(cursor)
+                return
+            cursor += direction
+
+    def action_range_down(self) -> None:
+        self._range_move(1)
+
+    def action_range_up(self) -> None:
+        self._range_move(-1)
+
+    def action_clear_marks(self) -> None:
+        self._range_start = None
+        self._prior_marks.clear()
+        self.marked.clear()
+        self._update_marks()
+
+    def _marked_entries(self) -> list[FileEntry]:
+        return [
+            row[0]
+            for row in self.rows
+            if isinstance(row, tuple) and self.row_key(row) in self.marked
+        ]
 
     def action_toggle_stage(self) -> None:
         item = self.selected_item
-        if item is not None:
+        if item is None:
+            return
+        if self.marked:
+            self.app.change_index(self._marked_entries(), staged=next(iter(self.marked))[1])
+        else:
             self.app.toggle_stage(item.entry, staged_view=item.staged_view)
 
     def action_toggle_stage_all(self) -> None:
-        self.app.toggle_stage_all()
+        if not self._filter_text and self.status_filter == FILTERS[0]:
+            self.app.toggle_stage_all()
+            return
+        visible = [row for row in self.rows if isinstance(row, tuple)]
+        if any(entry.unmerged for entry, _ in visible):
+            self.app.notify("Resolve conflicts before staging all files.", severity="warning")
+            return
+        staged = all(side for _, side in visible)
+        entries = [entry for entry, side in visible if side == staged]
+        if entries:
+            self.app.change_index(entries, staged=staged)
 
     def action_commit(self) -> None:
         self.app.request_commit()
 
+    def _commit_flow(self, mode: str) -> None:
+        from lazysnake.ui.commit_flow import request_commit_flow
+
+        self.app.run_worker(
+            request_commit_flow(self.app, mode), group="commit-review", exclusive=True
+        )
+
+    def action_editor_commit(self) -> None:
+        self._commit_flow("editor")
+
+    def action_skip_hooks(self) -> None:
+        self._commit_flow("skip")
+
+    def action_fixup_base(self) -> None:
+        self._commit_flow("fixup")
+
     def action_amend(self) -> None:
         self.app.request_amend()
+
+    def action_upstream_reset(self) -> None:
+        from lazysnake.ui.file_options import request_file_reset
+
+        request_file_reset(self.app, upstream=True)
+
+    def action_worktree_reset(self) -> None:
+        from lazysnake.ui.file_options import request_file_reset
+
+        request_file_reset(self.app, upstream=False)
+
+    def action_open_default(self) -> None:
+        from lazysnake.ui.file_options import request_open
+
+        if item := self.selected_item:
+            request_open(self.app, item.entry.path)
 
     def action_discard(self) -> None:
         item = self.selected_item
         if item is not None:
-            self.app.request_discard(item.entry)
+            self.app.request_discard(item.entry, staged_view=item.staged_view)
+
+    def action_stash_files(self) -> None:
+        item = self.selected_item
+        if item is not None and not item.entry.unmerged:
+            entries = self._marked_entries() or [item.entry]
+            self.app.request_stash_files(entries)
 
     def action_stash(self) -> None:
         self.app.stash_push()
+
+    def action_stash_options(self) -> None:
+        self.app.request_stash_options()
+
+    def action_ignore_options(self) -> None:
+        from lazysnake.ui.actions.application import ApplicationMenu, MenuChoice
+
+        if not (item := self.selected_item):
+            return
+        if not item.entry.untracked:
+            self.app.notify("Choose an untracked file.", severity="warning")
+            return
+
+        def choose(choice: MenuChoice | None) -> None:
+            if choice and choice.key == "i":
+                self.app.ignore_file(item.entry)
+            elif choice:
+                self.app.confirm(
+                    f"Exclude {item.entry.path!r} in Git's info/exclude?\n"
+                    "This affects all linked worktrees and is outside session undo.",
+                    lambda: self.app.exclude_file(item.entry),
+                )
+
+        self.app.push_screen(
+            ApplicationMenu(
+                "Ignore or exclude",
+                MenuChoice("i", "Add to .gitignore"),
+                MenuChoice("e", "Add to local info/exclude"),
+            ),
+            choose,
+        )
+
+    def action_copy_options(self) -> None:
+        from lazysnake.ui.actions.application import ApplicationMenu, MenuChoice
+
+        if not (item := self.selected_item):
+            return
+        entry = item.entry
+        options = [
+            MenuChoice("n", "File name"),
+            MenuChoice("p", "Relative path"),
+            MenuChoice("P", "Absolute path"),
+        ]
+        targets: dict[str, tuple[FileEntry | None, bool]] = {}
+        for key, extra, target in (("s", "w", entry), ("a", "W", None)):
+            files = [target] if target else self.app.snapshot.files
+            scope = "selected file" if target else "all files"
+            if any(f.staged for f in files):
+                targets[key] = (target, True)
+                options.append(MenuChoice(key, f"Staged diff of {scope}"))
+            if any(f.unstaged and not f.untracked and not f.unmerged for f in files):
+                letter = extra if key in targets else key
+                targets[letter] = (target, False)
+                options.append(MenuChoice(letter, f"Unstaged diff of {scope}"))
+
+        def choose(choice: MenuChoice | None) -> None:
+            if not choice:
+                return
+            if choice.key in targets:
+                self.app.copy_file_diff(*targets[choice.key])
+                return
+            path = self.app.git.repo_root / entry.path
+            value = {"n": path.name, "p": entry.path, "P": str(path.absolute())}[choice.key]
+            self.app.copy_to_clipboard(value)
+            self.app.notify(f"Copied {choice.label.lower()}")
+
+        self.app.push_screen(ApplicationMenu("Copy to clipboard", *options), choose)
 
     def action_resolve_ours(self) -> None:
         item = self.selected_item
@@ -185,50 +622,79 @@ class FilesPanel(ListView):
             self.app.resolve_conflict_union(item.entry)
 
     def action_enter_entry(self) -> None:
+        if folder := self.selected_directory:
+            self._folded.symmetric_difference_update({folder.key})
+            self._rebuild()
+            return
         item = self.selected_item
         if item is not None:
-            self.app.enter_if_submodule(item.entry)
+            if item.entry.unmerged:
+                self.app.resolve_conflicts(item.entry)
+            elif item.entry.path in self.app.submodules:
+                self.app.enter_if_submodule(item.entry)
+            else:
+                self.app.action_focus_diff()
+
+    def action_file_history(self) -> None:
+        item = self.selected_item
+        if item is not None:
+            self.app.show_file_history(item.entry.path)
+
+    def action_blame(self) -> None:
+        item = self.selected_item
+        if item is not None:
+            self.app.show_blame(item.entry.path)
 
     def action_filter(self) -> None:
         self.app.request_filter("files")
 
+    def action_filter_status(self) -> None:
+        from lazysnake.ui.diff_tools import StatusFilterScreen
 
-def _header(label: str) -> ListItem:
-    item = ListItem(Label(Text(label, style=HEADER_STYLE)))
-    item.disabled = True
-    return item
+        def select(choice: FileFilter | None) -> None:
+            if choice is not None:
+                self.status_filter = choice
+                self._rebuild()
+                self.app.refresh_main()
+
+        self.app.push_screen(StatusFilterScreen(self.status_filter), select)
+
+    def action_jump_file(self) -> None:
+        from lazysnake.ui.diff_tools import ChangedPathScreen
+
+        def jump(choice: ChangedPath | None) -> None:
+            if not choice:
+                return
+            if self._filter_text and self._filter_text.casefold() not in choice.path.casefold():
+                self.app.set_filter("files", None)
+            if self.select_file(choice.path, staged=choice.staged):
+                item = self.selected_item
+                if item and not (item.entry.unmerged or item.entry.untracked):
+                    self.app.action_focus_diff()
+                else:
+                    self.app.action_focus_panel("files")
+            else:
+                self.app.notify("Change no longer available. Refresh the files list.")
+
+        self.app.push_screen(ChangedPathScreen(self.app.snapshot.files), jump)
+
+    def action_difftool(self) -> None:
+        item = self.selected_item
+        if item and not (item.entry.unmerged or item.entry.untracked):
+            self.app.request_difftool(item.entry.path, staged=item.staged_view)
+        else:
+            self.app.notify("Select a tracked change to compare.")
 
 
 _SelectedT = TypeVar("_SelectedT", bound=ListItem)
 
 
 def _selected(view: ListView, item_type: type[_SelectedT]) -> _SelectedT | None:
-    """Return the highlighted child of ``view`` if it is an ``item_type``."""
-    idx = view.index
-    if idx is None:
-        return None
-    children = list(view.children)
-    if 0 <= idx < len(children):
-        child = children[idx]
-        if isinstance(child, item_type):
-            return child
-    return None
+    item = view.highlighted_child
+    return item if isinstance(item, item_type) else None
 
 
-def _restore_or_first(
-    view: ListView, rows: Sequence[ListItem], previous: object, item_type: type[ListItem]
-) -> None:
-    restore = None
-    for i, row in enumerate(rows):
-        if isinstance(row, item_type) and getattr(row, "key", None) == previous:
-            restore = i
-            break
-    if restore is None:
-        restore = next((i for i, r in enumerate(rows) if isinstance(r, item_type)), None)
-    view.index = restore
-
-
-class BranchItem(ListItem):
+class BranchItem(_TextItem):
     def __init__(self, branch: Branch) -> None:
         self.branch = branch
         self.key = branch.name
@@ -243,11 +709,60 @@ class BranchItem(ListItem):
         if branch.track:
             style = "red" if branch.track == "gone" else "yellow"
             text.append(Text(f" ({branch.track})", style=style))
-        super().__init__(Label(text))
+        super().__init__(text)
+
+
+_Ref = TypeVar("_Ref", Branch, StashEntry, Tag)
+
+
+class RefPanel(PagedList[_Ref]):
+    """Keep filter state independent of the data replaced by each refresh."""
+
+    def __init__(self, *, id: str, title: str) -> None:
+        super().__init__(id=id)
+        self.title_text = title
+        self.border_title = title
+        self.filter_text = ""
+        self._all_rows: list[_Ref | str] = []
+
+    def action_filter(self) -> None:
+        from lazysnake.ui.modals import InputScreen
+
+        self.app.push_screen(
+            InputScreen("Filter by name or description (empty clears)", prefill=self.filter_text),
+            self._filter,
+        )
+
+    def set_entries(self, rows: list[_Ref | str]) -> None:
+        self._all_rows = rows
+        self._filter(self.filter_text)
+
+    def _filter(self, text: str | None) -> None:
+        if text is None:
+            return
+        self.filter_text = text
+        self.border_title = self.title_text + (f"  /{escape(text)}/" if text else "")
+        if not text:
+            self.set_rows(self._all_rows)
+            return
+        needle = text.casefold()
+        rows: list[_Ref | str] = []
+        header = ""
+        for row in self._all_rows:
+            if isinstance(row, str):
+                header = row
+                continue
+            detail = row.upstream if isinstance(row, Branch) else row.subject
+            if needle in row.name.casefold() or needle in detail.casefold():
+                if header:
+                    rows.append(header)
+                    header = ""
+                rows.append(row)
+        self.set_rows(rows or ["(no matches)"])
 
 
 @bind("branches", DEFAULT_KEYMAP)
-class BranchesPanel(ListView):
+class BranchesPanel(RefPanel[Branch]):
     """Panel 2: local and remote branches."""
 
     if TYPE_CHECKING:
@@ -256,39 +771,153 @@ class BranchesPanel(ListView):
         app: LazysnakeApp
 
     ACTIONS: ClassVar[list[tuple[str, str]]] = [
+        *PagedList.PAN_ACTIONS,
         ("checkout", "checkout"),
+        ("checkout_by_name", "checkout branch by name"),
+        ("checkout_previous", "switch to previous branch"),
+        ("force_checkout", "switch local branch and discard tracked edits"),
+        ("git_flow", "Git Flow: start or finish a branch"),
+        ("toggle_log_ref", "show or hide selected ref in commit graph"),
+        ("move_to_branch", "move unpublished commits to a new branch"),
+        ("rename", "rename local branch"),
+        ("sort", "sort by name, newest or oldest"),
+        ("clear_filter", "clear branch and remote filters"),
+        ("ref_history", "browse branch commits"),
+        ("new_tag", "tag selected tip"),
+        ("new_worktree", "new worktree from selected tip"),
+        ("reset", "reset current branch to selected tip"),
+        ("bisect_bad", "bisect: mark branch tip bad"),
+        ("bisect_good", "bisect: mark branch tip good"),
+        ("difftool", "compare with HEAD in external diff tool"),
+        ("tracking_options", "choose, clear, advance or reset to upstream"),
         ("new_branch", "new branch"),
+        ("branch_from", "new branch from selected tip"),
+        ("copy_branch", "copy branch name"),
         ("delete_branch", "delete"),
         ("force_delete_branch", "force delete"),
         ("merge_branch", "merge into current"),
         ("fast_forward", "fast-forward"),
         ("rebase_onto", "rebase onto"),
         ("set_upstream", "set upstream"),
+        ("remotes", "manage remotes"),
+        ("copy_review_url", "copy pull request or comparison link"),
+        ("compare", "compare with HEAD"),
+        ("filter", "filter"),
     ]
 
     def __init__(self) -> None:
-        super().__init__(id="branches-panel")
-        self.border_title = "2 Branches"
+        super().__init__(id="branches-panel", title="2 Branches")
+        self.sort_order = 0
+        self.remote_filter = ""
+        self._sources: tuple[list[Branch], list[Branch]] = ([], [])
 
     @property
     def selected_item(self) -> BranchItem | None:
         return _selected(self, BranchItem)
 
+    def render_item(self, row: Branch) -> BranchItem:
+        return BranchItem(row)
+
+    def row_key(self, row: Branch) -> tuple[str, bool]:
+        return row.name, row.is_remote
+
     def set_branches(self, local: list[Branch], remote: list[Branch]) -> None:
-        previous = self.selected_item.key if self.selected_item else None
-        self.clear()
-        rows: list[ListItem] = []
+        self._sources = (local, remote)
+        self.title_text = "2 Branches"
+        if self.remote_filter:
+            local = []
+            remote = [b for b in remote if b.name.startswith(self.remote_filter + "/")]
+            self.title_text += f" · {escape(self.remote_filter)} (Esc clears)"
+        if self.sort_order:
+            direction = -1 if self.sort_order == 1 else 1
+            self.title_text += " · newest" if direction < 0 else " · oldest"
+
+            def order(branch: Branch) -> tuple[bool, int, str]:
+                return not branch.is_head, direction * branch.timestamp, branch.name
+
+            local = sorted(local, key=order)
+            remote = sorted(remote, key=order)
+        rows: list[Branch | str] = []
         if local:
-            rows.append(_header("Local"))
-            rows.extend(BranchItem(b) for b in local)
+            rows.append("Local")
+            rows.extend(local)
         if remote:
-            rows.append(_header("Remotes"))
-            rows.extend(BranchItem(b) for b in remote)
-        if not rows:
-            rows.append(_header("(none)"))
-        for row in rows:
-            self.append(row)
-        _restore_or_first(self, rows, previous, BranchItem)
+            rows.append("Remotes")
+            rows.extend(remote)
+        self.set_entries(rows or ["(none)"])
+
+    def filter_remote(self, name: str) -> None:
+        self.remote_filter = name
+        self.filter_text = ""
+        self.set_branches(*self._sources)
+
+    def action_clear_filter(self) -> None:
+        self.filter_remote("")
+
+    def action_sort(self) -> None:
+        self.sort_order = (self.sort_order + 1) % 3
+        self.set_branches(*self._sources)
+
+    def action_checkout_by_name(self) -> None:
+        self.app.request_checkout_by_name()
+
+    def action_checkout_previous(self) -> None:
+        self.app.checkout_by_name("-")
+
+    def action_force_checkout(self) -> None:
+        if item := self.selected_item:
+            self.app.request_force_checkout(item.branch)
+
+    def action_git_flow(self) -> None:
+        item = self.selected_item
+        self.app.request_git_flow(item.branch if item else None)
+
+    def action_toggle_log_ref(self) -> None:
+        if item := self.selected_item:
+            self.app.toggle_log_ref(item.branch.ref)
+
+    def action_move_to_branch(self) -> None:
+        self.app.request_move_to_branch()
+
+    def action_rename(self) -> None:
+        if item := self.selected_item:
+            self.app.request_rename_branch(item.branch)
+
+    def action_ref_history(self) -> None:
+        if item := self.selected_item:
+            self.app.show_ref_history(item.branch.sha, item.branch.name)
+
+    def action_new_tag(self) -> None:
+        if item := self.selected_item:
+            self.app.request_create_tag(item.branch.sha)
+
+    def action_new_worktree(self) -> None:
+        if item := self.selected_item:
+            self.app.request_worktree(item.branch.sha)
+
+    def action_reset(self) -> None:
+        if item := self.selected_item:
+            self.app.request_ref_reset(item.branch.sha)
+
+    def action_bisect_bad(self) -> None:
+        if item := self.selected_item:
+            self.app.request_ref_bisect(item.branch.sha, "bad")
+
+    def action_bisect_good(self) -> None:
+        if item := self.selected_item:
+            self.app.request_ref_bisect(item.branch.sha, "good")
+
+    def action_difftool(self) -> None:
+        from lazysnake.git.comparison import Comparison
+
+        if (head := self.app.snapshot.oid) and (item := self.selected_item):
+            self.app.request_difftool(comparison=Comparison(head, item.branch.sha))
+        else:
+            self.notify("Choose a branch and make a commit first.", severity="warning")
+
+    def action_tracking_options(self) -> None:
+        if item := self.selected_item:
+            self.app.request_tracking_options(item.branch)
 
     def action_checkout(self) -> None:
         item = self.selected_item
@@ -297,6 +926,15 @@ class BranchesPanel(ListView):
 
     def action_new_branch(self) -> None:
         self.app.request_create_branch()
+
+    def action_branch_from(self) -> None:
+        if item := self.selected_item:
+            self.app.request_create_branch(item.branch.sha)
+
+    def action_copy_branch(self) -> None:
+        if item := self.selected_item:
+            self.app.copy_to_clipboard(item.branch.name)
+            self.app.notify(f"Copied {item.branch.name}")
 
     def action_delete_branch(self) -> None:
         item = self.selected_item
@@ -328,8 +966,20 @@ class BranchesPanel(ListView):
         if item is not None:
             self.app.request_set_upstream(item.branch)
 
+    def action_remotes(self) -> None:
+        self.app.manage_remotes()
 
-class CommitItem(ListItem):
+    def action_copy_review_url(self) -> None:
+        if item := self.selected_item:
+            self.app.copy_review_url(item.branch)
+
+    def action_compare(self) -> None:
+        item = self.selected_item
+        if item is not None:
+            self.app.compare_branch(item.branch)
+
+
+class CommitItem(_TextItem):
     def __init__(self, graph: GraphCommit, *, filtered: bool = False) -> None:
         self.commit = graph.commit
         self.key = graph.commit.sha
@@ -346,12 +996,18 @@ class CommitItem(ListItem):
         if graph.commit.refs:
             text.append(Text(f"  {graph.commit.refs}", style="bold cyan"))
         text.append(Text(f"\n      {graph.commit.author}, {graph.commit.when}", style="dim"))
-        super().__init__(Label(text))
+        super().__init__(text)
 
 
 @bind("commits", DEFAULT_KEYMAP)
-class CommitsPanel(ListView):
+class CommitsPanel(PagedList[GraphCommit]):
     """Panel 3: commit log with git-rendered graph lanes."""
+
+    DEFAULT_CSS = "CommitsPanel CommitItem.marked { border-left: thick $accent; }"
+
+    # Each entry takes at least two lines in a fraction of the sidebar.
+    # Keep the full log searchable without mounting 128 lines on startup.
+    page_size = 16
 
     if TYPE_CHECKING:
         # Panels dispatch to the composed app's action methods; narrow the
@@ -359,16 +1015,36 @@ class CommitsPanel(ListView):
         app: LazysnakeApp
 
     ACTIONS: ClassVar[list[tuple[str, str]]] = [
+        *PagedList.PAN_ACTIONS,
         ("checkout_commit", "checkout (detached)"),
         ("cherry_pick", "cherry-pick"),
+        ("toggle_pick", "toggle commit in patch / cherry-pick list"),
+        ("pick_branch", "mark commits unique to the current branch"),
+        ("move_branch", "move unpublished commits from here to a new branch"),
+        ("log_options", "log options (all branches, first parent, author, path)"),
+        ("commit_details", "full commit message and copy attributes"),
+        ("commit_difftool", "review external diff for commit"),
+        ("copy_short_sha", "copy abbreviated SHA"),
+        ("tag_commit", "tag commit"),
+        ("worktree_from", "new worktree at commit"),
+        ("fixup_parent", "fix up into parent (discard this message)"),
+        ("fixup_message", "fix up into parent (keep this message)"),
+        ("mark_rebase_base", "mark base for rebase --onto"),
         ("revert", "revert"),
         ("reword", "reword"),
+        ("reword_editor", "reword in Git editor"),
+        ("author", "set or reset author / add co-author"),
         ("fixup", "fixup commit"),
+        ("amend_commit", "amend selected commit with staged changes"),
+        ("autosquash", "autosquash fixups from here"),
+        ("reset_to_commit", "reset to commit (soft, mixed or hard)"),
         ("drop_commit", "drop (rebase)"),
         ("squash_commit", "squash (rebase)"),
         ("move_up", "move up"),
         ("move_down", "move down"),
         ("copy_sha", "copy sha"),
+        ("commit_files", "browse files"),
+        ("branch_from", "new branch from commit"),
         ("apply_patch", "apply patch"),
         ("bisect_bad", "bisect: bad"),
         ("bisect_good", "bisect: good"),
@@ -377,7 +1053,7 @@ class CommitsPanel(ListView):
         ("filter", "filter"),
         ("patch_mark", "mark patch range"),
         ("patch_apply", "apply patch range"),
-        ("patch_cherry", "cherry-pick range"),
+        ("patch_cherry", "review, reorder and cherry-pick marked commits"),
         ("patch_clear", "clear patch"),
     ]
 
@@ -386,6 +1062,9 @@ class CommitsPanel(ListView):
         self.border_title = "3 Commits"
         self._base_title = "3 Commits"
         self._patch_suffix = ""
+        self._filtered = False
+        self.log_suffix = ""
+        self.marked: set[str] = set()
 
     @property
     def patch_suffix(self) -> str:
@@ -400,25 +1079,89 @@ class CommitsPanel(ListView):
     def selected_item(self) -> CommitItem | None:
         return _selected(self, CommitItem)
 
-    def set_commits(self, graph: list[GraphCommit], *, filter_text: str | None = None) -> None:
-        previous = self.selected_item.key if self.selected_item else None
-        self.clear()
-        needle = (filter_text or "").lower()
-        entries = (
-            [g for g in graph if not needle or needle in g.commit.subject.lower()]
-            if needle
-            else graph
-        )
-        self._base_title = "3 Commits" + (f"  /{filter_text}/" if needle else "")
-        self.border_title = self._base_title + self._patch_suffix
-        if not entries:
-            self.append(_header("(no matches)" if needle else "(no commits)"))
-            self.index = None
+    def render_item(self, row: GraphCommit) -> CommitItem:
+        item = CommitItem(row, filtered=self._filtered)
+        if row.commit.sha in self.marked:
+            item.add_class("marked")
+        return item
+
+    def set_marked(self, shas: set[str]) -> None:
+        if shas == self.marked:
             return
-        rows = [CommitItem(g, filtered=bool(needle)) for g in entries]
-        for row in rows:
-            self.append(row)
-        _restore_or_first(self, rows, previous, CommitItem)
+        self.marked = shas
+        for child in self.children:
+            if isinstance(child, CommitItem):
+                child.set_class(child.commit.sha in shas, "marked")
+
+    def row_key(self, row: GraphCommit) -> str:
+        return row.commit.sha
+
+    def set_commits(self, graph: list[GraphCommit], *, filter_text: str | None = None) -> None:
+        needle = (filter_text or "").casefold()
+        self._base_title = "3 Commits" + escape(self.log_suffix)
+        if needle:
+            self._base_title += f"  /{escape(filter_text or '')}/"
+        self.border_title = self._base_title + self._patch_suffix
+        rows: list[GraphCommit | str] = [
+            g
+            for g in graph
+            if not needle
+            or any(
+                needle in value.casefold()
+                for value in (g.commit.subject, g.commit.author, g.commit.sha, g.commit.refs)
+            )
+        ]
+        # Follow the tip from row zero. Keep an older selected SHA when
+        # new commits arrive while the user is reading further down.
+        changed = bool(needle) != self._filtered or (
+            not needle and self.position == 0 and self.rows[:1] != rows[:1]
+        )
+        self._filtered = bool(needle)
+        empty = "(no matches)" if needle or self.log_suffix else "(no commits)"
+        self.set_rows(rows or [empty], reset=changed)
+
+    def action_toggle_pick(self) -> None:
+        if item := self.selected_item:
+            self.app.toggle_cherry_pick(item.commit)
+
+    def action_pick_branch(self) -> None:
+        self.app.select_branch_commits()
+
+    def action_move_branch(self) -> None:
+        if item := self.selected_item:
+            self.app.request_move_to_branch(item.commit)
+
+    def action_log_options(self) -> None:
+        self.app.request_log_options()
+
+    def action_commit_details(self) -> None:
+        if item := self.selected_item:
+            self.app.request_commit_details(item.commit)
+
+    def action_copy_short_sha(self) -> None:
+        if item := self.selected_item:
+            self.app.copy_to_clipboard(item.commit.short_sha)
+            self.app.notify(f"Copied {item.commit.short_sha}")
+
+    def action_tag_commit(self) -> None:
+        if item := self.selected_item:
+            self.app.request_create_tag(item.commit.sha)
+
+    def action_worktree_from(self) -> None:
+        if item := self.selected_item:
+            self.app.request_worktree(item.commit.sha)
+
+    def action_fixup_parent(self) -> None:
+        if item := self.selected_item:
+            self.app.request_fixup_parent(item.commit)
+
+    def action_fixup_message(self) -> None:
+        if item := self.selected_item:
+            self.app.request_fixup_parent(item.commit, keep_message=True)
+
+    def action_mark_rebase_base(self) -> None:
+        if item := self.selected_item:
+            self.app.mark_rebase_base(item.commit)
 
     def action_cherry_pick(self) -> None:
         item = self.selected_item
@@ -445,6 +1188,18 @@ class CommitsPanel(ListView):
         if item is not None:
             self.app.request_checkout_commit(item.commit)
 
+    def action_commit_difftool(self) -> None:
+        if item := self.selected_item:
+            self.app.request_commit_difftool(item.commit)
+
+    def action_author(self) -> None:
+        if item := self.selected_item:
+            self.app.request_author(item.commit)
+
+    def action_reword_editor(self) -> None:
+        if item := self.selected_item:
+            self.app.request_reword_commit(item.commit, external=True)
+
     def action_reword(self) -> None:
         item = self.selected_item
         if item is not None:
@@ -454,6 +1209,18 @@ class CommitsPanel(ListView):
         item = self.selected_item
         if item is not None:
             self.app.fixup_commit(item.commit)
+
+    def action_amend_commit(self) -> None:
+        if item := self.selected_item:
+            self.app.request_history_action(item.commit, "amend")
+
+    def action_autosquash(self) -> None:
+        if item := self.selected_item:
+            self.app.request_history_action(item.commit, "autosquash")
+
+    def action_reset_to_commit(self) -> None:
+        if item := self.selected_item:
+            self.app.request_reset(item.commit)
 
     def action_move_up(self) -> None:
         item = self.selected_item
@@ -471,6 +1238,15 @@ class CommitsPanel(ListView):
             self.app.copy_to_clipboard(item.commit.sha)
             self.app.notify(f"Copied {item.commit.short_sha}")
 
+    def action_commit_files(self) -> None:
+        item = self.selected_item
+        if item is not None:
+            self.app.show_commit_files(item.commit)
+
+    def action_branch_from(self) -> None:
+        if item := self.selected_item:
+            self.app.request_create_branch(item.commit.sha)
+
     def action_patch_mark(self) -> None:
         item = self.selected_item
         if item is not None:
@@ -480,7 +1256,7 @@ class CommitsPanel(ListView):
         self.app.patch_apply()
 
     def action_patch_cherry(self) -> None:
-        self.app.patch_cherry()
+        self.app.request_patch_cherry()
 
     def action_patch_clear(self) -> None:
         self.app.patch_clear()
@@ -512,16 +1288,16 @@ class CommitsPanel(ListView):
         self.app.request_filter("commits")
 
 
-class StashItem(ListItem):
+class StashItem(_TextItem):
     def __init__(self, entry: StashEntry) -> None:
         self.entry = entry
         self.key = entry.index
         text = Text.assemble((f"{entry.name}: ", "magenta"), (entry.subject, "yellow"))
-        super().__init__(Label(text))
+        super().__init__(text)
 
 
 @bind("stash", DEFAULT_KEYMAP)
-class StashPanel(ListView):
+class StashPanel(RefPanel[StashEntry]):
     """Panel 4: stash entries."""
 
     if TYPE_CHECKING:
@@ -530,35 +1306,79 @@ class StashPanel(ListView):
         app: LazysnakeApp
 
     ACTIONS: ClassVar[list[tuple[str, str]]] = [
+        *PagedList.PAN_ACTIONS,
         ("apply_stash", "apply"),
+        ("stash_files", "view files in stash"),
+        ("copy_stash", "copy stash ref"),
+        ("stash_worktree", "apply stash in new worktree"),
+        ("apply_with_index", "apply and restore staged changes"),
+        ("stash_staged", "stash staged changes only"),
+        ("stash_keep_index", "stash all and keep staged changes"),
+        ("branch_from_stash", "new branch from stash"),
+        ("commit_stash_branch", "new branch with stash committed"),
         ("pop_stash", "pop"),
         ("drop_stash", "drop"),
+        ("rename_stash", "rename stash"),
+        ("filter", "filter"),
     ]
 
     def __init__(self) -> None:
-        super().__init__(id="stash-panel")
-        self.border_title = "4 Stash"
+        super().__init__(id="stash-panel", title="4 Stash")
 
     @property
     def selected_item(self) -> StashItem | None:
         return _selected(self, StashItem)
 
+    def render_item(self, row: StashEntry) -> StashItem:
+        return StashItem(row)
+
+    def row_key(self, row: StashEntry) -> str:
+        return row.sha
+
     def set_stash(self, entries: list[StashEntry]) -> None:
-        previous = self.selected_item.key if self.selected_item else None
-        self.clear()
-        if not entries:
-            self.append(_header("(empty)"))
-            self.index = None
-            return
-        rows = [StashItem(e) for e in entries]
-        for row in rows:
-            self.append(row)
-        _restore_or_first(self, rows, previous, StashItem)
+        self.set_entries([*entries] if entries else ["(empty)"])
 
     def action_apply_stash(self) -> None:
         item = self.selected_item
         if item is not None:
             self.app.apply_stash(item.entry)
+
+    def action_rename_stash(self) -> None:
+        if item := self.selected_item:
+            self.app.request_rename_stash(item.entry)
+
+    def action_stash_files(self) -> None:
+        if item := self.selected_item:
+            self.app.show_stash_files(item.entry)
+
+    def action_copy_stash(self) -> None:
+        if item := self.selected_item:
+            self.app.copy_to_clipboard(item.entry.name)
+            self.app.notify(f"Copied {item.entry.name}")
+
+    def action_stash_worktree(self) -> None:
+        if item := self.selected_item:
+            self.app.request_worktree(stash=item.entry)
+
+    def action_apply_with_index(self) -> None:
+        item = self.selected_item
+        if item is not None:
+            self.app.request_stash_restore(item.entry)
+
+    def action_stash_staged(self) -> None:
+        self.app.request_stash_push(staged_only=True)
+
+    def action_stash_keep_index(self) -> None:
+        self.app.request_stash_push(staged_only=False)
+
+    def action_branch_from_stash(self) -> None:
+        item = self.selected_item
+        if item is not None:
+            self.app.request_stash_restore(item.entry, branch=True)
+
+    def action_commit_stash_branch(self) -> None:
+        if item := self.selected_item:
+            self.app.request_committed_stash(item.entry)
 
     def action_pop_stash(self) -> None:
         item = self.selected_item
@@ -571,7 +1391,7 @@ class StashPanel(ListView):
             self.app.request_drop_stash(item.entry)
 
 
-class TagItem(ListItem):
+class TagItem(_TextItem):
     def __init__(self, tag: Tag) -> None:
         self.tag = tag
         self.key = tag.name
@@ -580,11 +1400,11 @@ class TagItem(ListItem):
             text.append(Text(f"  {tag.when}", style="dim"))
         if tag.subject:
             text.append(Text(f"  {tag.subject}", style="dim"))
-        super().__init__(Label(text))
+        super().__init__(text)
 
 
 @bind("tags", DEFAULT_KEYMAP)
-class TagsPanel(ListView):
+class TagsPanel(RefPanel[Tag]):
     """Panel 5: tags."""
 
     if TYPE_CHECKING:
@@ -593,30 +1413,39 @@ class TagsPanel(ListView):
         app: LazysnakeApp
 
     ACTIONS: ClassVar[list[tuple[str, str]]] = [
+        *PagedList.PAN_ACTIONS,
         ("checkout_tag", "checkout (detached)"),
+        ("push_tag", "push selected tag"),
+        ("tag_history", "show commits at tag"),
+        ("toggle_tag_log", "show or hide tag in log"),
+        ("tag_worktree", "new worktree from tag"),
+        ("tag_reset", "reset to tag"),
+        ("tag_difftool", "external diff against tag"),
+        ("tag_bad", "bisect: bad"),
+        ("tag_good", "bisect: good"),
         ("new_tag", "new tag"),
+        ("branch_from", "new branch from tag"),
+        ("copy_tag", "copy tag name"),
         ("delete_tag", "delete"),
+        ("compare", "compare with HEAD"),
+        ("filter", "filter"),
     ]
 
     def __init__(self) -> None:
-        super().__init__(id="tags-panel")
-        self.border_title = "5 Tags"
+        super().__init__(id="tags-panel", title="5 Tags")
 
     @property
     def selected_item(self) -> TagItem | None:
         return _selected(self, TagItem)
 
+    def render_item(self, row: Tag) -> TagItem:
+        return TagItem(row)
+
+    def row_key(self, row: Tag) -> str:
+        return row.name
+
     def set_tags(self, tags: list[Tag]) -> None:
-        previous = self.selected_item.key if self.selected_item else None
-        self.clear()
-        if not tags:
-            self.append(_header("(none)"))
-            self.index = None
-            return
-        rows = [TagItem(t) for t in tags]
-        for row in rows:
-            self.append(row)
-        _restore_or_first(self, rows, previous, TagItem)
+        self.set_entries([*tags] if tags else ["(none)"])
 
     def action_checkout_tag(self) -> None:
         item = self.selected_item
@@ -626,10 +1455,61 @@ class TagsPanel(ListView):
     def action_new_tag(self) -> None:
         self.app.request_create_tag()
 
+    def action_push_tag(self) -> None:
+        if item := self.selected_item:
+            self.app.request_push_tag(item.tag)
+
+    def action_tag_history(self) -> None:
+        if item := self.selected_item:
+            self.app.show_ref_history(item.tag.sha, item.tag.name)
+
+    def action_toggle_tag_log(self) -> None:
+        if item := self.selected_item:
+            self.app.toggle_log_ref(f"refs/tags/{item.tag.name}")
+
+    def action_tag_worktree(self) -> None:
+        if item := self.selected_item:
+            self.app.request_worktree(item.tag.sha)
+
+    def action_tag_reset(self) -> None:
+        if item := self.selected_item:
+            self.app.request_ref_reset(item.tag.sha)
+
+    def action_tag_difftool(self) -> None:
+        from lazysnake.git.comparison import Comparison
+
+        item = self.selected_item
+        if item and (head := self.app.snapshot.oid):
+            self.app.request_difftool(comparison=Comparison(head, item.tag.sha))
+        elif item:
+            self.app.notify("Create a commit before comparing with HEAD.", severity="warning")
+
+    def action_tag_bad(self) -> None:
+        if item := self.selected_item:
+            self.app.request_ref_bisect(item.tag.sha, "bad")
+
+    def action_tag_good(self) -> None:
+        if item := self.selected_item:
+            self.app.request_ref_bisect(item.tag.sha, "good")
+
+    def action_branch_from(self) -> None:
+        if item := self.selected_item:
+            self.app.request_create_branch(item.tag.sha)
+
+    def action_copy_tag(self) -> None:
+        if item := self.selected_item:
+            self.app.copy_to_clipboard(item.tag.name)
+            self.app.notify(f"Copied {item.tag.name}")
+
     def action_delete_tag(self) -> None:
         item = self.selected_item
         if item is not None:
             self.app.request_delete_tag(item.tag)
+
+    def action_compare(self) -> None:
+        item = self.selected_item
+        if item is not None:
+            self.app.compare_ref(item.tag.sha, item.tag.name)
 
 
 class StatusBar(Static):
@@ -655,6 +1535,8 @@ class StatusBar(Static):
             parts.append(Text("  ⚑ MERGING", style="bold magenta"))
         if snap.cherry_picking:
             parts.append(Text("  ⚑ CHERRY-PICK", style="bold magenta"))
+        if snap.reverting:
+            parts.append(Text("  ⚑ REVERTING", style="bold magenta"))
         if snap.bisecting:
             parts.append(Text("  ⚑ BISECTING", style="bold blue"))
         staged = len(snap.staged_files)
@@ -663,38 +1545,61 @@ class StatusBar(Static):
         self.update(Text.assemble(*parts))
 
 
+@bind("preview", DEFAULT_KEYMAP)
 class MainView(RichLog):
     """Right-hand pane: rendered text for non-diff views."""
 
+    if TYPE_CHECKING:
+        app: LazysnakeApp
+
+    ACTIONS: ClassVar[list[tuple[str, str]]] = [("leave_preview", "back to list")]
+
+    def action_leave_preview(self) -> None:
+        self.app.panels[self.app.main_source].focus()
+
     def __init__(self) -> None:
-        super().__init__(id="main-view", markup=False, highlight=False, wrap=False)
+        super().__init__(
+            id="main-view", markup=False, highlight=False, wrap=False, auto_scroll=False
+        )
         self.border_title = "Main"
 
     def show(self, renderable: Text) -> None:
         self.clear()
         self.write(renderable)
+        self.scroll_home(animate=False)
 
 
-class DiffRow(ListItem):
-    """One row of the interactive diff; carries hunk/line coordinates."""
+@dataclass
+class DiffRow:
+    """One terminal line and its Git coordinates, independent of the widget tree."""
 
-    def __init__(
-        self,
-        text: Text,
-        *,
-        kind: LineKind | str,
-        hunk_index: int,
-        line_index: int | None = None,
-    ) -> None:
-        self.row_kind = kind
-        self.hunk_index = hunk_index
-        self.line_index = line_index
-        super().__init__(Label(text))
+    text: Text
+    row_kind: LineKind | str
+    hunk_index: int
+    line_index: int | None
+    strip: Strip | None = None
+
+    def render(self) -> Text:
+        return self.text
+
+
+@dataclass(frozen=True)
+class DiffPosition:
+    hunk: int
+    line: int | None = None
 
 
 @bind("diff", DEFAULT_KEYMAP)
-class DiffView(ListView):
-    """Interactive unified diff: space stages the hunk, l stages the line."""
+class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
+    """Paint visible lines and keep Git coordinates separate from scrolling."""
+
+    index = reactive[int | None](None, init=False)
+    COMPONENT_CLASSES: ClassVar[set[str]] = {"diff--cursor", "diff--marked", "diff--selected"}
+    BINDINGS: ClassVar[list[BindingType]] = [
+        *PageNavigation.PAGE_BINDINGS,
+        ("up", "cursor_up", "Up"),
+        ("down", "cursor_down", "Down"),
+    ]
 
     if TYPE_CHECKING:
         # Panels dispatch to the composed app's action methods; narrow the
@@ -702,81 +1607,527 @@ class DiffView(ListView):
         app: LazysnakeApp
 
     ACTIONS: ClassVar[list[tuple[str, str]]] = [
-        ("stage_hunk", "stage hunk"),
+        ("stage_hunk", "stage selection"),
+        ("toggle_unit", "toggle hunk / line mode"),
         ("stage_line", "stage line"),
+        ("discard", "discard hunk or selection"),
+        ("edit_hunk", "edit unstaged hunk"),
+        ("mark_lines", "select lines"),
+        ("next_hunk", "next hunk"),
+        ("previous_hunk", "previous hunk"),
+        ("switch_side", "switch staged / unstaged"),
+        ("next_file", "next file diff"),
+        ("previous_file", "previous file diff"),
+        ("find_text", "find text in this diff"),
+        ("next_match", "next match"),
+        ("previous_match", "previous match"),
+        ("copy_lines", "copy line or selected text"),
+        ("copy_path", "copy path"),
+        ("jump_line", "go to file line"),
+        ("jump_file", "jump to a changed path"),
+        ("match_line", "find matching line on opposite side"),
+        ("line_origin", "show origin of line"),
+        ("open_default", "open working file in default application"),
+        ("head_message", "show full HEAD commit message"),
+        ("open_editor", "open file in editor"),
+        ("difftool", "open external diff tool"),
+        ("commit", "commit staged changes"),
+        ("editor_commit", "commit in configured Git editor"),
+        ("skip_hooks", "commit without pre-commit and commit-msg hooks"),
+        ("fixup_base", "find base commit for staged fixup"),
+        ("whole_file", "toggle whole-file context"),
+        ("ignore_whitespace", "ignore whitespace (read-only preview)"),
+        ("leave_diff", "clear / back"),
         ("scroll_left", "scroll left"),
         ("scroll_right", "scroll right"),
     ]
 
     def __init__(self) -> None:
         super().__init__(id="diff-view")
+        self.page_rows: list[DiffRow] = []
         self.border_title = "Diff"
         self.current_fd: FileDiff | None = None
+        self._rendered: FileDiff | None = None
+        self.line_mode = False
+        self.selection_anchor: int | None = None
+        self._query = ""
+        self._match_order: list[int] = []
+        self._match_index = 0
+        self._context_target: tuple[int, bool] | None = None
+        self._origin: tuple[str, int, FileRevision] | None = None
+        self._expanded = False
         self.reverse = False  # True when viewing the staged side (space unstages)
 
     @property
     def selected_row(self) -> DiffRow | None:
-        return _selected(self, DiffRow)
+        if self.current_fd is None or self.index is None or self.index >= len(self.page_rows):
+            return None
+        row = self.page_rows[self.index]
+        return row if row.hunk_index >= 0 else None
 
-    def set_diff(self, fd: FileDiff, *, reverse: bool, note: str | None = None) -> None:
-        self.current_fd = fd
+    def invalidate(self, *, keep_rows: bool = False) -> None:
+        """A page of coordinates is only meaningful with its original patch."""
+        if self.selection_anchor is not None:
+            self.action_mark_lines()
+        self.selection_anchor = None
+        self.current_fd = None
+        self._origin = None
+        self._context_target = None
+        self._match_order.clear()
+        # A whole-file stage often leaves identical hunks on the other
+        # side. Keep the rendered page inert until Git verifies the new side.
+        if keep_rows and self._rendered:
+            self.border_title = "Loading diff…"
+            return
+        self._rendered = None
+        self.border_title = "Diff"
+        self.set_rows(["Loading diff…"])
+
+    def _row(self, row: DiffPosition | str) -> DiffRow:
+        if isinstance(row, str):
+            return DiffRow(Text(row, "dim bold"), "notice", -1, None)
+        assert self._rendered is not None
+        hunk = self._rendered.hunks[row.hunk]
+        if row.line is None:
+            return DiffRow(Text(hunk.raw_header, "bold cyan"), "hunk", row.hunk, None)
+        line = hunk.lines[row.line]
+        text = Text()
+        append_patch_line(text, line, self.app.renderer, end="")
+        if "\t" in text.plain:
+            text.expand_tabs()
+        return DiffRow(text, line.kind, row.hunk, row.line)
+
+    def validate_index(self, index: int | None) -> int | None:
+        if index is None or not self.page_rows:
+            return None
+        last = len(self.page_rows) - 1
+        if self.page_rows[last].hunk_index < 0:
+            last -= 1
+        return max(0, min(index, last)) if last >= 0 else None
+
+    def _load_page(self, target: int | None) -> None:
+        start = self.page_start = (target or 0) // self.page_size * self.page_size
+        self.page_rows = [self._row(row) for row in self.rows[start : start + self.page_size]]
+        width = max((row.text.cell_len for row in self.page_rows), default=0)
+        self.virtual_size = Size(width, len(self.page_rows))
+        self._page_subtitle()
+        self.index = target - start if target is not None else None
+        self._reveal_cursor()
+        self.refresh()
+
+    def select_position(self, position: int) -> None:
+        if position == self.position:
+            # Home/End after wheel scrolling doesn't trigger watch_index.
+            self._reveal_cursor()
+        else:
+            super().select_position(position)
+
+    def _reveal_cursor(self) -> None:
+        if self.index is None:
+            return
+        height = max(1, self.scrollable_content_region.height)
+        top = max(self.index - height + 1, min(self.scroll_offset.y, self.index))
+        self.scroll_to(y=top, animate=False, immediate=True, force=True)
+
+    def on_resize(self) -> None:
+        self._reveal_cursor()
+
+    def on_click(self, event: events.Click) -> None:
+        offset = event.get_content_offset(self)
+        if offset is not None and self.current_fd:
+            local = self.scroll_offset.y + offset.y
+            if 0 <= local < len(self.page_rows):
+                self.select_position(self.page_start + local)
+
+    def render_line(self, y: int) -> Strip:
+        x, top = self.scroll_offset
+        width = self.scrollable_content_region.width
+        local = top + y
+        if local >= len(self.page_rows):
+            return Strip.blank(width, self.rich_style)
+        row = self.page_rows[local]
+        if row.strip is None:
+            row.strip = Strip(row.text.render(self.app.console, end=""), row.text.cell_len)
+        style = self.rich_style
+        first, last = self._bounds()
+        marked = first <= self.page_start + local <= last
+        if local == self.index:
+            style += self.get_component_rich_style("diff--selected" if marked else "diff--cursor")
+        elif marked:
+            style += self.get_component_rich_style("diff--marked")
+        return row.strip.crop_extend(x, x + width, style).apply_style(style)
+
+    def redraw_page(self) -> None:
+        self._load_page(self.position)
+        self._paint_selection()
+
+    def select_line(self, line_no: int, *, old: bool = False) -> bool:
+        if self.current_fd is None:
+            return False
+        for pos, row in enumerate(self.rows):
+            if isinstance(row, str) or row.line is None:
+                continue
+            line = self.current_fd.hunks[row.hunk].lines[row.line]
+            if (line.old_no if old else line.new_no) == line_no:
+                self.select_position(pos)
+                return True
+        return False
+
+    def set_diff(self, fd: FileDiff, *, reverse: bool) -> None:
+        expanded = self.app.diff_context == MAX_DIFF_ROWS
+        if self.current_fd == fd and self.reverse == reverse and self._expanded == expanded:
+            self._land_context()
+            return
+        self._expanded = expanded
+        self._origin = None
+        self._match_order.clear()
+        self.selection_anchor = None
+        previous = self._rendered
+        self._rendered = self.current_fd = fd
         self.reverse = reverse
-        self.clear()
-        title = f"{fd.path}  (+{fd.additions} -{fd.deletions})"
+        if self.has_focus:
+            self.app._show_shortcuts("diff")
+        title = f"{escape(fd.path)}  (+{fd.additions} -{fd.deletions})"
         if reverse:
-            title += "  [staged]"
+            title += "  · staged · Space unstages"
+        if expanded:
+            title += "  · whole file"
         self.border_title = title
-        expected_rows = (1 if note else 0) + sum(1 + len(hunk.lines) for hunk in fd.hunks)
-        truncated = fd.truncated or expected_rows > MAX_DIFF_ROWS
-        row_limit = MAX_DIFF_ROWS - (1 if truncated else 0)
-        row_count = 0
-        if note:
-            self.append(_header(note))
-            row_count += 1
+        if (
+            previous is not None
+            and previous.path == fd.path
+            and previous.truncated == fd.truncated
+            and previous.hunks == fd.hunks
+        ):
+            self.action_first_row()
+            self._paint_selection()
+            self._land_context()
+            return
+        expected = sum(1 + len(hunk.lines) for hunk in fd.hunks)
+        truncated = fd.truncated or expected > MAX_DIFF_ROWS
+        row_limit = MAX_DIFF_ROWS - int(truncated)
+        rows: list[DiffPosition | str] = []
         for hi, hunk in enumerate(fd.hunks):
-            hunk_rows = 1 + len(hunk.lines)
-            if row_count + hunk_rows > row_limit:
+            if len(rows) + 1 + len(hunk.lines) > row_limit:
                 truncated = True
                 break
-            self.append(
-                DiffRow(Text(hunk.raw_header, style="bold cyan"), kind="hunk", hunk_index=hi)
-            )
-            row_count += 1
-            for li, pl in enumerate(hunk.lines):
-                self.append(
-                    DiffRow(
-                        _diff_line_text(pl),
-                        kind=pl.kind,
-                        hunk_index=hi,
-                        line_index=li,
-                    )
-                )
-            row_count += len(hunk.lines)
+            rows.append(DiffPosition(hi))
+            rows.extend(DiffPosition(hi, li) for li in range(len(hunk.lines)))
         if truncated:
-            self.append(_header("Diff truncated; remaining hunks hidden"))
+            rows.append("Diff truncated; remaining hunks hidden")
+        self.set_rows(rows, reset=True)
+        self._land_context()
+
+    def _land_context(self) -> None:
+        if self._context_target:
+            number, old = self._context_target
+            self._context_target = None
+            if not self.select_line(number, old=old):
+                self.app.notify("Line outside the displayed diff.")
+
+    def watch_index(self, old_index: int | None, new_index: int | None) -> None:
+        self._reveal_cursor()
+        if self.selection_anchor is not None and new_index is not None:
+            self._paint_selection()
+
+    def _paint_selection(self) -> None:
+        self.refresh()
+        if self.selection_anchor is not None:
+            count = sum(map(len, self.selected_lines().values()))
+            self.border_subtitle = f"{count} changes selected"
+        else:
+            self._page_subtitle()
+
+    def _bounds(self) -> tuple[int, int]:
+        if self.selection_anchor is None or self.position is None:
+            return 0, -1
+        return min(self.selection_anchor, self.position), max(self.selection_anchor, self.position)
+
+    def selected_lines(self) -> dict[int, set[int]]:
+        selected: dict[int, set[int]] = {}
+        if self.current_fd is None:
+            return selected
+        start, end = self._bounds()
+        for row in self.rows[start : end + 1]:
+            if isinstance(row, str) or row.line is None:
+                continue
+            line = self.current_fd.hunks[row.hunk].lines[row.line]
+            if line.kind in (LineKind.ADDITION, LineKind.DELETION):
+                selected.setdefault(row.hunk, set()).add(row.line)
+        return selected
+
+    def action_mark_lines(self) -> None:
+        if self.current_fd is None:
+            return
+        self._origin = None
+        self.selection_anchor = self.position if self.selection_anchor is None else None
+        self._paint_selection()
+
+    def action_leave_diff(self) -> None:
+        if self.selection_anchor is not None:
+            self.action_mark_lines()
+        else:
+            self.app.action_focus_panel("files")
+
+    def _jump_hunk(self, direction: int) -> None:
+        if self.position is None:
+            return
+        pos = self.position + direction
+        while 0 <= pos < len(self.rows):
+            row = self.rows[pos]
+            if isinstance(row, DiffPosition) and row.line is None:
+                self.select_position(pos)
+                return
+            pos += direction
+
+    def action_previous_hunk(self) -> None:
+        self._jump_hunk(-1)
+
+    def action_next_hunk(self) -> None:
+        self._jump_hunk(1)
+
+    def action_switch_side(self) -> None:
+        files = self.app.files_panel
+        item = files.selected_item
+        if item and files.select_file(item.entry.path, staged=not item.staged_view):
+            self.app.action_focus_diff()
+        else:
+            self.app.notify("No changes on the other side of this file.")
+
+    def _move_file(self, direction: int) -> None:
+        files = self.app.files_panel
+        if files.position is None:
+            return
+        pos = files.position + direction
+        while 0 <= pos < len(files.rows):
+            row = files.rows[pos]
+            if isinstance(row, tuple) and not (row[0].unmerged or row[0].untracked):
+                files.select_position(pos)
+                self.app.action_focus_diff()
+                return
+            pos += direction
+        self.app.notify("No more tracked changes in this direction.")
+
+    def action_next_file(self) -> None:
+        self._move_file(1)
+
+    def action_previous_file(self) -> None:
+        self._move_file(-1)
+
+    def action_find_text(self) -> None:
+        from lazysnake.ui.modals import InputScreen
+
+        def submit(value: str | None) -> None:
+            if value is not None:
+                self._query = value
+                if value:
+                    self._find(1)
+
+        self.app.push_screen(InputScreen("Find in this diff", prefill=self._query), submit)
+
+    def _find(self, direction: int) -> None:
+        if not self._query:
+            self.action_find_text()
+            return
+        if self.current_fd is None or self.position is None:
+            return
+        # Search the model, including rows outside the mounted page. Never
+        # hide context or change the coordinates used to construct a patch.
+        needle = self._query.casefold()
+        for step in range(1, len(self.rows) + 1):
+            pos = (self.position + direction * step) % len(self.rows)
+            row = self.rows[pos]
+            if isinstance(row, DiffPosition) and row.line is not None:
+                line = self.current_fd.hunks[row.hunk].lines[row.line]
+                if needle in line.content.casefold():
+                    self.select_position(pos)
+                    return
+        self.app.notify("No match in the displayed diff.")
+
+    def action_next_match(self) -> None:
+        self._find(1)
+
+    def action_previous_match(self) -> None:
+        self._find(-1)
+
+    @property
+    def selected_line(self) -> PatchLine | None:
+        row = self.selected_row
+        if self.current_fd is None or row is None or row.line_index is None:
+            return None
+        return self.current_fd.hunks[row.hunk_index].lines[row.line_index]
+
+    def action_copy_lines(self) -> None:
+        if self.current_fd is None or self.position is None:
+            return
+        first, last = (
+            self._bounds() if self.selection_anchor is not None else (self.position, self.position)
+        )
+        lines = []
+        for row in self.rows[first : last + 1]:
+            if isinstance(row, DiffPosition) and row.line is not None:
+                line = self.current_fd.hunks[row.hunk].lines[row.line]
+                if line.kind is not LineKind.META:
+                    lines.append(line.content.removesuffix("\r"))
+        if lines:
+            self.app.copy_to_clipboard("\n".join(lines))
+            self.app.notify(f"Copied {len(lines)} line(s)")
+        else:
+            self.app.notify("Select file text to copy.")
+
+    def action_match_line(self) -> None:
+        from lazysnake.ui.diff_tools import similar_rows
+
+        line = self.selected_line
+        if (
+            self.current_fd is None
+            or self.position is None
+            or not line
+            or line.kind not in (LineKind.ADDITION, LineKind.DELETION)
+        ):
+            self.app.notify("Select a + or - line.")
+            return
+        if not self._match_order or self._match_order[self._match_index] != self.position:
+            rows = [
+                (i, self.current_fd.hunks[row.hunk].lines[row.line])
+                for i, row in enumerate(self.rows)
+                if isinstance(row, DiffPosition) and row.line is not None
+            ]
+            target = next(i for i, (pos, _) in enumerate(rows) if pos == self.position)
+            hits = similar_rows([value for _, value in rows], target)
+            if not hits:
+                self.app.notify("No opposite-side changes in this diff.")
+                return
+            self._match_order = [self.position] + [rows[i][0] for i in hits]
+            self._match_index = 0
+        self._match_index = (self._match_index + 1) % len(self._match_order)
+        self.select_position(self._match_order[self._match_index])
+
+    def action_jump_file(self) -> None:
+        self.app.files_panel.action_jump_file()
+
+    def action_jump_line(self) -> None:
+        from lazysnake.ui.modals import InputScreen
+
+        def jump(value: str | None) -> None:
+            if not value:
+                return
+            old = value.startswith("-")
+            digits = value.removeprefix("-")
+            if not digits.isdecimal() or len(digits) > 10 or int(digits) < 1:
+                self.app.notify("Enter a positive line number, or -N for the old side.")
+                return
+            if not self.select_line(int(digits), old=old):
+                if self._expanded:
+                    self.app.notify("Line outside the displayed diff.")
+                    return
+                self._context_target = (int(digits), old)
+                self.app.toggle_full_context()
+
+        self.app.push_screen(InputScreen("Go to line (N new / -N old)"), jump)
+
+    def action_whole_file(self) -> None:
+        if line := self.selected_line:
+            if number := line.new_no or line.old_no:
+                self._context_target = (number, line.new_no is None)
+        self.app.toggle_full_context()
+
+    def action_ignore_whitespace(self) -> None:
+        if self.current_fd:
+            self.app.preview_without_whitespace(self.current_fd.path, self.reverse)
+
+    def open_origin(self, tip: str, entry: FileRevision) -> None:
+        from lazysnake.ui.diff_tools import LineOriginScreen
+
+        if self.position is not None:
+            self._origin = (tip, self.position, entry)
+            self.app.push_screen(LineOriginScreen(self.app.git, entry))
+
+    def revisit_origin(self) -> bool:
+        # Retain the committed coordinate separately from the cursor in
+        # the index or working tree. Staged insertions can shift the latter.
+        if self._origin is None:
+            return False
+        tip, position, entry = self._origin
+        if tip != self.app.snapshot.oid or position != self.position:
+            return False
+        self.open_origin(tip, entry)
+        return True
+
+    def action_line_origin(self) -> None:
+        from lazysnake.ui.diff_tools import origin_lines
+
+        if not self.current_fd or self.position is None:
+            return
+        start, end = (
+            self._bounds() if self.selection_anchor is not None else (self.position, self.position)
+        )
+        selected: dict[int, set[int]] = {}
+        for row in self.rows[start : end + 1]:
+            if isinstance(row, DiffPosition) and row.line is not None:
+                selected.setdefault(row.hunk, set()).add(row.line)
+        lines: dict[int, str] = {}
+        for hunk, indices in selected.items():
+            lines.update(origin_lines(self.current_fd.hunks[hunk].lines, indices))
+        if lines:
+            self.app.diff_line_origin(
+                self.current_fd, self.reverse, lines, self.position, self.selection_anchor
+            )
+        else:
+            self.app.notify("Choose an original or replaced line. New text has no commit.")
+
+    def action_copy_path(self) -> None:
+        self.app.files_panel.action_copy_path()
+
+    def action_open_editor(self) -> None:
+        self.app.files_panel.action_open_editor()
+
+    def action_open_default(self) -> None:
+        self.app.files_panel.action_open_default()
+
+    def action_head_message(self) -> None:
+        if tip := self.app.snapshot.oid:
+            self.app.request_commit_details(tip)
+        else:
+            self.app.notify("This branch has no commits yet.")
+
+    def action_difftool(self) -> None:
+        self.app.files_panel.action_difftool()
+
+    def action_commit(self) -> None:
+        self.app.request_commit()
+
+    def action_editor_commit(self) -> None:
+        self.app.files_panel.action_editor_commit()
+
+    def action_skip_hooks(self) -> None:
+        self.app.files_panel.action_skip_hooks()
+
+    def action_fixup_base(self) -> None:
+        self.app.files_panel.action_fixup_base()
 
     def action_stage_hunk(self) -> None:
-        self.app.stage_from_diff("hunk")
+        self.app.stage_from_diff("line" if self.line_mode else "hunk")
+
+    def action_toggle_unit(self) -> None:
+        self.line_mode = not self.line_mode
+        self.app._show_shortcuts("diff")
+        self.app.notify("Line mode" if self.line_mode else "Hunk mode")
 
     def action_stage_line(self) -> None:
         self.app.stage_from_diff("line")
+
+    def action_discard(self) -> None:
+        self.app.request_discard_from_diff()
+
+    def action_edit_hunk(self) -> None:
+        self.app.edit_hunk()
 
     def action_scroll_left(self) -> None:
         self.scroll_relative(x=-24, animate=False)
 
     def action_scroll_right(self) -> None:
         self.scroll_relative(x=24, animate=False)
-
-
-def _diff_line_text(pl: PatchLine) -> Text:
-    prefix = f" {num_column(pl.old_no)} {num_column(pl.new_no)} "
-    if pl.kind is LineKind.ADDITION:
-        return Text.assemble((prefix, "dim"), ("+" + pl.content, "rgb(63,185,80)"))
-    if pl.kind is LineKind.DELETION:
-        return Text.assemble((prefix, "dim"), ("-" + pl.content, "rgb(248,81,73)"))
-    if pl.kind is LineKind.META:
-        return Text("  " + pl.content, style="dim cyan")
-    return Text.assemble((prefix, "dim"), (pl.content, ""))
 
 
 class CommandLog(RichLog):

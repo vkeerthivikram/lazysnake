@@ -1,271 +1,380 @@
 # lazysnake
 
-A [lazygit](https://github.com/jesseduffield/lazygit)-style terminal UI for git,
-written in Python on top of [Textual](https://github.com/Textualize/textual).
+A keyboard-driven Git client for the terminal, written in Python with
+[Textual](https://github.com/Textualize/textual). The layout takes inspiration
+from [lazygit](https://github.com/jesseduffield/lazygit). Pick a file on the
+left, review its diff on the right, then stage exactly what belongs in the next
+commit.
 
-Left column: Status / Files / Branches (local + remote) / Commits (with graph
-lanes) / Stash / Tags. Right: interactive diff (stage hunks or single lines,
-scroll wide lines). Bottom: command log with live streamed output from remote
-operations.
+## Quick start
 
-## Feature matrix vs lazygit
-
-Legend: ✅ done & tested · ⚠️ partial
-
-| Area | Feature | State |
-| ---- | ------- | ----- |
-| Files | stage/unstage file, stage all | ✅ |
-| Files | discard changes (confirm) | ✅ |
-| Files | ignore file (.gitignore) | ✅ |
-| Files | copy path to clipboard | ✅ |
-| Files | open in `$EDITOR` | ✅ |
-| Files | filter by substring (`/`) | ✅ |
-| Files | enter submodule | ✅ |
-| Diff | colored diff, line numbers | ✅ |
-| Diff | hunk-level staging | ✅ |
-| Diff | line-level staging | ✅ |
-| Diff | context size (`[` `]`) | ✅ |
-| Diff | horizontal scroll for wide lines (`H` `L`) | ✅ |
-| Commit | commit, amend (pre-filled) | ✅ |
-| Commit | fixup commit | ✅ |
-| History | cherry-pick, revert | ✅ |
-| History | reword commit | ✅ |
-| History | drop / squash via rebase | ✅ |
-| History | move commit up / down | ✅ |
-| History | checkout commit (detached) | ✅ |
-| History | full rebase-todo editor (`T`) | ✅ |
-| History | commit-graph lanes | ✅ |
-| History | apply commit patch to worktree (`w`) | ✅ |
-| History | patch mode: mark range, apply/cherry-pick onto any branch (`m`/`a`/`c`) | ✅ |
-| History | undo / redo of lazysnake actions (`z` / `ctrl+y`) | ✅ snapshots: symbolic HEAD, saved ref tips, exact index, worktree, untracked files, stash and conflict state |
-| Branches | checkout / create / delete / force delete | ✅ |
-| Branches | merge, fast-forward, rebase onto | ✅ |
-| Branches | set upstream | ✅ |
-| Branches | remote branches (browse, checkout --track, delete) | ✅ |
-| Tags | create / delete / checkout | ✅ |
-| Stash | push (incl. message), apply, pop, drop | ✅ |
-| Remote | fetch / pull / push with live streamed output | ✅ |
-| Conflicts | ours / theirs / union (`o` / `t` / `b`) | ✅ |
-| Conflicts | sequencer continue handles empty picks (auto-skip) | ✅ |
-| Bisect | mark bad/good, reset, status flag | ✅ |
-| Worktrees | list / create / remove / switch (`W`) | ✅ |
-| Submodules | status, enter, update --init, add, deinit (`U`) | ✅ |
-| Grep | fixed-string search, jump to match, land on hunk, stage file (`ctrl+g`) | ✅ |
-| Global | refresh, auto-refresh poll | ✅ |
-| Global | command log pane with streamed remote output | ✅ |
-| Global | copy commit sha | ✅ |
-| Global | commits filter (`/`) | ✅ |
-| Global | custom shell commands (config `[[custom]]`) | ✅ |
-| Global | recent-repos switcher (`ctrl+r`) | ✅ |
-| Global | remap any binding via config `[keys]` | ✅ |
-| — | staged-file grep with per-line staging from matches | ⚠️ grep jumps to the hunk; staging uses the normal diff view |
-| — | bisect visualisation, interactive patch editing | ❌ |
-
-## Install & run
+You need **Python 3.11+** and **Git** on your PATH. With the standalone
+`lazysnake.pyz` file, the Python dependencies are already inside the archive.
 
 ```sh
-uv sync                 # create venv and install dependencies
-uv run lazysnake        # run inside any git repository
-uv run pytest           # run the test suite
-uv run ruff check .     # lint
+python3 lazysnake.pyz -C /path/to/repo
 ```
 
-Or point it at a repo explicitly: `uv run lazysnake ~/code/myproject`.
+On Windows, run `py -3 lazysnake.pyz -C C:\path\to\repo` with Python 3.11
+or later. You can omit `-C` and give just a path, including a subdirectory.
+Omit the path to open your current working directory. Use `--help` or
+`--version` outside a repository.
+
+**From a source checkout**, use [uv](https://docs.astral.sh/uv/) in the
+project root. The first run creates the environment from `uv.lock`.
+
+```sh
+uv run --locked lazysnake -C /path/to/repo
+```
+
+To install the `lazysnake` command for use anywhere, run `uv tool install .`
+from the checkout. To make your own single-file copy, run the following
+commands. Only the build needs uv and access to the locked packages.
+
+```sh
+uv run --locked python scripts/build_zipapp.py
+python3 dist/lazysnake.pyz -C /path/to/repo
+```
+
+## First commit
+
+1. Press `1` for Files. Move with `j` and `k` or the arrow keys. Press
+   `Space` to stage a file, or mark several with `x` and press `Space` once.
+2. To stage part of a tracked file, press `Enter`. Move to a changed line
+   and press `l`, or press `v`, extend the selection and press `Space`.
+   Press `Esc` to return. Selecting a staged entry reverses those operations.
+3. Press `c` in Files, type a subject and optional body, and save with `F2`
+   or `Ctrl+S`. `Ctrl+Enter` also works in terminals that distinguish it.
+4. Press `3` to inspect the commit, then `Enter` to browse its changed files.
+
+Press **`?`** to find an action by name, **`Esc`** to go back, and **`q`**
+to quit. The footer follows the current panel. A panel shortcut takes
+precedence over a global one, so `f` in Branches fast-forwards while `f` in
+Files fetches. The actions menu can also run those global commands.
+
+## Keybindings
+
+### Navigation and repository actions
+
+See the [LazyGit workflow inventory](docs/parity.md) for feature differences,
+limits and the tests behind each group of commands.
+
+| Keys | Action |
+| --- | --- |
+| `1` `2` `3` `4` `5` `6` | Files, Branches, Commits, Stash, Tags, Diff |
+| `0` | Repository details. Cycle log scope with `a` / `A`, check GitHub releases with `u` or press `0` again for the preview |
+| `{` / `}` | Previous / next related list, including worktrees, submodules, remotes and reflog |
+| `Alt+←` / `Alt+→` | Revisit previous / next list selection |
+| `Alt+V` | Compare two revisions. `R` reverses them, `d` toggles direct and merge-base comparisons |
+| `(` / `)` | Lower / raise rename similarity for status and comparisons |
+| Vertical bar / backslash | Next / previous configured diff renderer |
+| `+` / `_` | Cycle layout forward / backward |
+| `:` / `Alt+L` | Review a shell command / command log options |
+| `Alt+O` | Review host links for the current selection |
+| `j` / `k`, arrows, `PgUp` / `PgDn`, `Home` / `End` | Move within or across pages |
+| `H` / `L` | Scroll the focused sidebar list left / right by ten terminal cells |
+| `/` | Filter the current list. Submit an empty query to clear or press `Esc` to keep the old filter |
+| `?` | Search actions, including custom commands. Use arrows and `Enter` to run |
+| `Ctrl+D` / `Ctrl+U` | Page the preview down or up |
+| `@` | Show or hide the command log |
+| `Ctrl+T` | Find a tracked file, including a clean one. `Enter` opens history, `Ctrl+B` opens blame |
+| `Ctrl+G` / `Ctrl+K` | Search tracked working files / the index for literal text |
+| `Ctrl+E` | Browse the HEAD reflog. `n` creates a recovery branch at the selected commit without switching |
+| `Ctrl+R` | Reopen a recent repository |
+| `W` | List, add, remove or switch worktrees. `Ctrl+O` copies the directory name and `y` copies the path |
+| `U` | Manage submodules. `Ctrl+O` copies the configured name, `y` copies the path, `Enter` opens, `a` adds and `d` deinitializes |
+| Submodules `I` / `i` / `u` | Register one without fetching / initialize and update one / initialize and update all recursively |
+| Submodules `b` | Review bulk initialization, update, recursive update or deinitialization. Includes filtered-out paths. Session undo cannot restore submodule checkouts or configuration |
+| `f` / `p` / `P` | Fetch / pull / push, with live output in the command log |
+| `z` / `Ctrl+Y` | Undo / redo a local checkpoint in this session |
+| `R` / `K` / `Ctrl+S` | Continue / abort / skip a paused Git operation. Merge has no skip |
+| `V` | Inspect an active bisect and its remaining candidates |
+| `r` / `q` | Refresh / quit |
+
+In Commits, press `Alt+E` to reword with the configured Git editor. Check the
+command before launching it, then review the resulting message and press
+`Ctrl+S` to apply it. `Alt+C` folds a commit into its parent while keeping
+the child message. `Alt+B` marks or clears a rebase base. Choose the target
+in Branches and press `r` to review the rebase.
+
+### Files and diffs
+
+| Keys | Action |
+| --- | --- |
+| `Space` / `a` | Stage or unstage the selection / stage all, or unstage all when fully staged |
+| `x` / `Esc` | Mark paths on the same side of the index / clear marks |
+| Backtick | Toggle between the flat file list and the folder tree |
+| Tree `←` / `→`, `Enter`, `-` / `=` | Move to a parent or child, toggle a folder, collapse / expand all folders |
+| `Enter` | Open the diff, preview an untracked file, resolve a conflict or enter a submodule |
+| `c` / `A` | Commit / amend with the existing message prefilled |
+| `C` / `Alt+H` / `Alt+X` | Commit with the Git editor / review skipping hooks / find a fixup target |
+| `g` / `Alt+R` | Review resetting to the upstream commit / current HEAD |
+| `Alt+F` / `Ctrl+F` | Filter by file status / jump to a changed path |
+| `d` | Confirm discard. In the unstaged section it keeps the index. In the staged section it discards both sides |
+| `s` / `S` / `w` | Stash all / stash with a message / stash selected paths including their staged changes |
+| `Alt+S` | Choose tracked, keep index, include untracked, staged only or unstaged tracked only. Enter accepts a blank stash message |
+| `Ctrl+O` | Copy the name, relative or absolute path, or a staged or unstaged diff for the selection or all files |
+| `I` | Ignore an untracked file in .gitignore or exclude it locally in info/exclude. Local exclusions affect linked worktrees and are outside session undo |
+| `i` / `y` / `E` | Ignore an untracked file / copy path / open in the configured editor |
+| `h` / `B` | Follow file history across renames / inspect blame |
+| `o` / `t` / `b` | Resolve the whole conflicted file with ours / theirs / both |
+| Diff `Space` / `l` | Apply a hunk / one logical change. A balanced replacement pairs its removed and added lines |
+| Diff `a` | Toggle hunk or line mode for `Space` and `d`. A marked range takes priority |
+| Diff `=` / `w` / `u` | Toggle whole file / preview ignoring whitespace / show HEAD message |
+| Diff `B` | Inspect the commit that last changed a line or replacement. A range uses the most recent committer timestamp |
+| Origin `Alt+←`, Diff `Alt+→` | Return to the source selection, then revisit the same commit and line |
+| Diff `v` / `Esc` | Mark a range across hunks, then apply with `Space` or `l` / clear the selection or go back |
+| Diff `n` / `N` | Next / previous hunk |
+| Diff `Tab`, `Alt+↓` / `Alt+↑` | Switch between staged and unstaged edits of this path, or move to the next / previous visible tracked change |
+| Diff `/`, `Alt+N` / `Alt+P` | Find literal text, then jump to the next / previous match across pages. Search ignores case and wraps |
+| Diff `d` | Review and discard the current hunk or the lines marked with `v` |
+| Diff `e` | Edit an unstaged hunk before applying it to the index |
+| Diff `[` / `]`, `H` / `L` | Decrease / increase context, scroll left / right |
+
+A path with both staged and unstaged changes has two entries. Check the
+highlighted section before pressing `Space`. In search results, `Enter`
+jumps to the change or shows a read-only excerpt, `l` acts on the matched
+change, and `Space` acts on the file. The index search unstages changes.
+
+Folders are for navigation. Collapsing a folder clears marks on hidden
+paths. To discard a few lines, enter the diff, press `v`, extend the range
+and press `d`. An unstaged discard leaves the index alone. A staged discard
+removes the selection from both the index and the working file. Unstage
+renames and files with additional unstaged edits before doing this.
+
+**Edit a hunk.** In an unstaged diff, press `e` to edit the patch that
+will go into the index. Change or remove `+` lines. Replace a `-` with a
+space to retain that original line. Keep all original text and context in
+order. Press `F2` or `Ctrl+S` to review and `y` to stage the edit. This
+leaves the working file unchanged. The editor accepts complete hunks of
+existing, unchanged-mode UTF-8 files with LF line endings. It limits edits
+to 500 rows, 64 KiB and 4,096 characters per row. Use ordinary staging for
+other files.
+
+**Conflicts.** Press `Enter` on an unmerged file to review each block. Move
+with `j` / `k`, choose `o` / `t` / `b`, clear a choice with `x` and preview
+with `v`. Press `Enter` to confirm writing and staging, or `Esc` to cancel.
+Git's *ours* during rebase is the side being rebased **onto**. Check the
+preview before keeping a side. The block editor accepts complete UTF-8 text
+conflicts up to 2 MiB. For unsupported files, resolve with your editor and Git.
+Use `R` to continue merge, cherry-pick, revert or rebase after resolving.
+
+### Branches, tags and stash
+
+| Panel | Keys | Action |
+| --- | --- | --- |
+| Branches | `Space` / `n` / `N` | Switch or track a remote branch / new from HEAD / new from the selected tip |
+| Branches | `M` / `f` / `r` | Merge, fast-forward or rebase the current branch onto the selection |
+| Branches | `u` / `y` | Set upstream / copy the branch name |
+| Branches | `Alt+U` | Select an upstream, `d` to clear, `r` to reset to it or `f` to fast-forward the selected branch from it |
+| Branches | `m` | Manage remotes. Use `n` to add, `r` to rename, `e` to change the URL, `f` to fetch one or `d` to remove |
+| Branches | `o` | Copy a GitHub.com comparison or GitLab.com merge request link for review |
+| Branches | `d` / `D` | Confirm deletion / force-delete a local branch. Remote deletion checks the last seen tip |
+| Tags | `Space` / `n` / `d` | Check out detached / create / delete |
+| Tags | `N` / `y` | Branch from the selected tag / copy the tag name |
+| Branches or tags | `Enter` | Compare the selected tip from its merge base with HEAD. `d` switches to a direct comparison |
+| Stash | `Space` / `p` / `d` | Apply / pop / drop the selected stash |
+| Stash | `r` | Rename one entry in a standard file-backed stash log up to 8 MiB. Use single spaces |
+| Stash | `S` / `s` | Stash staged changes only / stash everything including untracked files and keep staged changes in place |
+| Stash | `A` / `n` | Apply with the staged state restored / do so on a new branch at the original base. Both keep the stash |
+| Stash | `N` | Create a branch with one commit on the original base and keep the stash. Includes stashed untracked and ignored files. Requires a clean checkout and skips commit hooks |
+
+**Update from upstream.** The upstream menu uses the local tracking ref. Fetch
+first for the latest tip. If the upstream was rewritten, fast-forward offers
+a reset only when its reflog contains the old local tip. Updating an inactive
+branch leaves the current checkout untouched. Remote and tracking settings
+are outside undo coverage.
+
+**Move unpublished commits.** Use `Alt+M` from Branches, Commits or a branch
+log, or `M` from Reflog. Enter a new branch name. Use `Ctrl+G` to alternate
+between the selected linear suffix and all unpublished commits. `Ctrl+B`
+chooses a local base such as `main`. Leave it blank to keep the stack intact.
+Review with Enter. A replay conflict leaves the old branch unchanged. Finishing
+the replay manually leaves both branches for you to review.
+
+On a remote branch, `u` sets the upstream of the **checked-out** local
+branch, even when the names differ. Copying a review link leaves publishing
+the branch and opening the review to you. Staged-only stash needs a Git
+version that supports `git stash push --staged`.
+
+### Commits and history
+
+| Keys | Action |
+| --- | --- |
+| `/` / `Y` | Filter by subject, author, SHA or ref / copy SHA |
+| `Enter` | Inspect changed files, including renames and deletions |
+| `i` | Inspect a commit. Copy the full patch with `P` (up to 8 MiB), parents with `p` or committer with `c` |
+| `Alt+D` | Review the configured external diff tool for this commit |
+| `Alt+A` | Set the author, reset to the current committer and date, or add a co-author |
+| `Space` / `n` | Check out detached / switch to a new branch at the selection |
+| `C` / `v` | Cherry-pick / revert |
+| `r` / `f` | Reword / create a fixup commit |
+| `A` / `F` | Amend the selected commit with staged changes / run Git autosquash from the selected commit |
+| `g`, then `s` / `m` / `h` | Review a soft / mixed / hard reset to the selected commit. Hard reset discards tracked edits |
+| `D` / `S` | Drop / squash into the parent |
+| `<` / `>` | Move the commit up / down |
+| `T` | Edit the rebase plan starting at this commit |
+| `w` | Apply the commit's patch to the working tree |
+| `m` / `x` | Mark the start and end of a range / clear marks. Marks survive a branch switch |
+| `a` / `c` | Apply the marked patch / cherry-pick the marked commits |
+| `B` / `G` / `Ctrl+B` | Mark a bad / good revision or reset bisect |
+
+In a comparison or a commit's files, use `Tab` for the patch, `h` for file
+history, `b` for blame and `y` to copy a path. In file history, `b` shows
+blame at the selected revision and `y` copies the commit ID. Use `[` and `]`
+to page through blame.
+
+**Apply selected files.** In the changed-file list, use `Space` to mark
+files or `a` to toggle all. Press `w` to review and apply their changes
+together to the worktree. The index stays as it was. For example, compare
+a feature branch with `Enter`, mark just its tests and press `w`.
+
+**Remove changes from a commit.** Press `Enter` on the commit, then `d`
+on one file or a marked group. Review the paths before confirming. This
+and author edits require clean tracked files and linear history. Git creates
+a replacement with `commit-tree` and replays later commits. Commit IDs
+change, signatures can change and the replay can stop for conflicts.
+
+**Split the latest commit.** Open HEAD with `Enter`, mark some of its
+files and press `s`. Write the first commit's message. The remaining
+files keep the old message. This rewrites local history and needs a clean
+checkout, one parent and a complete list. Both commits preserve the
+author and honor `commit.gpgSign`. Git's `commit-tree` skips commit hooks.
+
+**Rebase.** In the plan, use `p` pick, `r` reword, `e` edit, `s` squash,
+`f` fixup or `d` drop. Reorder with `<` and `>`. Run with `Enter` or `c`,
+or cancel with `Esc`. The editor supports one reword message per plan and
+keeps it separate from squash. History rewrites require a linear range.
+Use Git directly for merge-preserving rewrites.
+
+**Bisect.** Mark the known bad and good commits in Commits. Open `V`, test
+the checked-out revision, then use `g`, `b` or `s` to mark it good, bad or
+skipped. `y` copies the selected SHA and `r` resets the bisect. Custom terms
+are read-only.
 
 ## Configuration
 
-Optional TOML at `~/.config/lazysnake/config.toml`:
+Optional settings live in `~/.config/lazysnake/config.toml`. The
+[default key table](src/lazysnake/keymap.py) lists panel names and action IDs.
+Dialog keys are shown in each dialog.
 
 ```toml
-sidebar_width = 46   # left column width in cells (min 30)
-poll_seconds  = 2.0  # background status refresh interval (0.5–60)
-log_limit     = 500  # commits fetched for the log panel
+sidebar_width = 46
+poll_seconds = 2.0
+log_limit = 500
+rename_similarity = 50
+diff_renderers = ["numbered", "compact", "whitespace"]
 
-# Rebind anything: section = panel, key = action. Unknown ids are reported
-# at startup; duplicates within a panel are errors.
 [keys.files]
-commit = "K"
-amend = "alt+A"
+commit = "alt+c"
 
 [keys.global]
 undo = "ctrl+z"
 
-# Custom commands: keys fire when nothing else is bound.
 [[custom]]
 key = "!"
+description = "Short status"
 command = "git status -sb"
-
-[[custom]]
-key = "X"
-command = "git gc"
 confirm = true
 ```
 
-Recent repositories are remembered in `~/.config/lazysnake/repos.json`.
+Custom shell commands execute in the repository. Only configure commands
+you trust. Unrecognized key sections and duplicate keys in one panel
+produce startup warnings. Recent repositories are stored in
+`~/.config/lazysnake/repos.json`.
 
-## Keybindings
+## Undo, performance and limits
 
-Defaults below; every one is remappable via `[keys]`.
+Checkpointed actions take a local snapshot first. If capture fails, LazySnake
+blocks the action. For ordinary file, hunk and line staging and unstaging, LazySnake
+keeps the before and after index in memory under the Git writer lock. Undo
+checks HEAD and staged entries, preserving later working-file edits. Nonstandard
+and large indexes and conflicts use the full checkpoint path. Check the prompt
+before confirming. A full restore can overwrite edits made after the checkpoint.
 
-### Global
+Full checkpoints include HEAD, ref tips, the exact index
+(including conflict stages), merge and rebase state, non-ignored worktree
+content including untracked files, and the stash list. Snapshots are stored
+as Git objects under a private local ref, `refs/lazysnake/snapshots`.
+This can use significant disk space for large untracked files. Ignore
+secrets and build outputs **before** opening a repository. Avoid pushing
+the snapshot ref, including via a mirror push.
 
-| Key | Action |
-| --- | ------ |
-| `1`–`5` | focus Files / Branches / Commits / Stash / Tags |
-| `6` | focus the interactive diff |
-| `f` / `p` / `P` | fetch / pull / push (live output in command log) |
-| `R` | continue whichever sequencer is active: cherry-pick, merge, or rebase (skips empty picks) |
-| `K` | abort rebase |
-| `z` / `ctrl+y` | undo / redo last lazysnake action — restores HEAD, saved ref tips, index, worktree, untracked files, stashes and conflict state |
-| `[` / `]` | less / more diff context |
-| `ctrl+g` | grep tracked files |
-| `ctrl+r` | recent repositories |
-| `W` | worktrees · `U` submodules |
-| `r` | refresh · `q` quit |
+Undo restores the active branch and recreates missing saved refs. It leaves
+unrelated existing branch tips, newer refs and unrelated new untracked files
+alone. The undo stack lasts for this session. Undo cannot recall a remote
+push, restore a removed worktree or reverse arbitrary shell commands.
+Remote URLs and upstream settings also stay changed after undo.
 
-### Files panel
+The async Git runner uses machine-readable output such as
+`git status --porcelain=v2 -z`. Independent sidebar reads overlap, writes
+are serialized, and lists mount up to 64 rows per page. An unchanged status
+poll skips rebuilding the lists. Staging a file refreshes status and the
+diff while reusing history when the branch and tip are unchanged and a
+ref check is not due. Branches, tags and stashes changed outside
+LazySnake are checked about every 30 seconds while idle. Use Refresh to
+see them immediately. For large histories, adjust `log_limit`.
 
-| Key | Action |
-| --- | ------ |
-| `space` | stage / unstage selected file |
-| `a` | stage all / unstage all |
-| `c` / `A` | commit / amend (editor pre-filled) |
-| `d` | discard changes (confirm) |
-| `s` / `S` | stash / stash with message |
-| `i` | add to .gitignore |
-| `y` | copy path · `E` open in `$EDITOR` |
-| `o` / `t` / `b` | conflicted file: keep ours / theirs / both (union) |
-| `enter` | enter submodule directory |
-| `/` | filter files by substring (empty clears) |
+Search displays up to 200 matches, comparisons up to 1,000 paths, and
+interactive diffs up to 2,000 rows. Byte caps may trim large previews sooner.
+Partial staging requires complete hunks. Selected-file patches are limited
+to 8 MiB and regular files. Use Git directly for changes outside these limits.
 
-### Diff view (press `6`)
-
-| Key | Action |
-| --- | ------ |
-| `space` | stage (or unstage, on the staged side) the hunk under the cursor |
-| `l` | stage just the selected `+`/`-` line |
-| `H` / `L` | scroll left / right for wide lines |
-
-### Branches panel (local + remote)
-
-| Key | Action |
-| --- | ------ |
-| `space` | checkout (remote: creates tracking branch) |
-| `n` | new branch · `d` delete · `D` force delete |
-| `M` / `f` / `r` | merge / fast-forward / rebase onto |
-| `u` | set upstream to `origin/<branch>` |
-
-### Commits panel
-
-| Key | Action |
-| --- | ------ |
-| `space` | checkout commit (detached, confirm) |
-| `C` / `v` | cherry-pick / revert (confirm) |
-| `r` | reword · `f` fixup |
-| `D` / `S` | drop / squash-into-parent (confirm) |
-| `<` / `>` | move commit up / down |
-| `w` | apply commit's patch to the worktree |
-| `T` | full rebase-todo editor from this commit |
-| `m` | patch mode: first mark = anchor, second mark = range end (survives branch switches) |
-| `a` / `c` | apply marked range to worktree / cherry-pick marked range onto current branch |
-| `x` | clear patch |
-| `B` / `G` / `ctrl+b` | bisect: mark bad / good / reset |
-| `Y` | copy sha · `/` filter by subject |
-
-### Tags panel
-
-| Key | Action |
-| --- | ------ |
-| `space` checkout · `n` new · `d` delete (confirm) |
-
-### Stash panel
-
-| Key | Action |
-| --- | ------ |
-| `space` apply · `p` pop · `d` drop (confirm) |
-
-### Submodules screen (`U`)
-
-| Key | Action |
-| --- | ------ |
-| `enter` open · `u` update --init --recursive · `a` add · `d` deinit (confirm) |
-
-## Architecture
-
-```
-src/lazysnake/
-├── cli.py              entry point (repo discovery, keymap build, recent repos)
-├── config.py           config.toml: sizes, custom commands, [keys] overrides
-├── keymap.py           data-driven bindings: DEFAULT_KEYS + Keymap + bind_keys
-├── recent.py           recent-repositories registry
-├── git/                async git runner (+ run_streaming) and parsers:
-│                       status, diff, log+graph, branch, stash, tags,
-│                       worktree, submodule, merge/union, snapshot (undo)
-├── staging.py          hunk/line patch forging for `git apply --cached`
-├── rebase.py           TodoPlan + GIT_SEQUENCE_EDITOR rebase planning
-├── sequence_editor.py  the todo-rewriting hook git invokes
-├── msg_editor.py       the message-writing hook for rewords
-└── ui/                 Textual app: panels, diff view, modals (commit,
-                        confirm, input, todo editor, recent, worktrees,
-                        submodules, grep)
-```
-
-Git is driven exactly the way lazygit drives it: subprocess calls with
-machine-readable formats (`--porcelain=v2 -z`, unit-separated log fields).
-No pygit2, no compiled dependencies.
-
-Undo works the way lazygit's does: before every mutating action lazysnake
-captures symbolic/detached HEAD, saved local ref tips, exact index bytes
-(including conflict stages), Git merge/rebase state, worktree content
-(including untracked files via a temporary index), and the stash list. The
-snapshot is anchored in a commit chain on `refs/lazysnake/snapshots`. Restore
-rewinds the checked-out branch tip and recreates refs deleted since the
-checkpoint, but leaves other existing tips and refs created later untouched.
-Untracked files created outside lazysnake after a checkpoint are also left
-alone.
-
-## Platform notes
-
-Timed-out or cancelled Git and custom-shell commands are terminated together
-with every process they spawned: as a process group on POSIX, and via
-`taskkill /T /F` (whole descendant tree) on Windows. If lazysnake itself is
-killed, Windows does not automatically clean up its children — only explicit
-in-app timeouts and cancellations sweep the tree there. Process-tree
-integration tests run on Linux; the Windows leg of CI covers the rest of the
-suite.
-
-## Testing
+## Development
 
 ```sh
-uv run pytest
+uv sync --locked
+uv run pytest -q
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv build --out-dir dist
+uv run --locked python scripts/build_zipapp.py
+uv run --locked python -IS scripts/check_zipapp.py
 ```
 
-Parser fixtures feed recorded porcelain/log output to the parsers;
-repository fixtures drive real temp repos (a bare origin for remote flows,
-a real submodule, linked worktrees); UI tests run the actual app headless
-via Textual's `Pilot`.
+The tests use temporary Git repositories, local bare remotes, linked worktrees
+and Textual's headless Pilot. The manual CI workflow includes Linux, macOS
+and Windows. Process-tree integration tests run on Linux. Explicit timeout
+and cancellation use process groups on POSIX and `taskkill /T /F` on Windows.
 
-## Contributing
+Run `uv run --locked python scripts/benchmark.py` to measure first render
+and four forced refreshes with 500 commits, a 2,500-line file and one
+modified line. This headless check includes UI settling time and excludes
+process startup, imports and fixture creation.
 
-```sh
-uv sync                 # set up the venv
-uv run pytest           # keep the suite green
-uv run ruff check .     # lint
-uv run ruff format .    # format
-```
+Run `uv run --locked python scripts/benchmark_actions.py` for timings through
+the next paint after staging and unstaging. The script also checks the
+index after each action. Run `uv run --locked python scripts/check_endurance.py`
+for 65 cycles of line staging, unstaging and undo. Add `--tty` on POSIX
+to drive a real terminal or `--poll-seconds 2` for the normal poll interval.
+Use `--tty --zipapp dist/lazysnake.pyz` to test a standalone build.
 
-Keep tests green and ruff clean; code lands under MIT.
+For a side-by-side test on POSIX, install LazyGit locally and run
+`uv run --locked python scripts/compare_lazygit.py`. Use `--lazygit PATH`
+to pick a binary or add `--zipapp dist/lazysnake.pyz` to include the archive.
+Each client gets its own disposable copy of the same 500-commit fixture.
+The timer stops at the first changed line printed on startup and at the
+index change for each Space press. The script checks file contents separately.
+Add `--navigation` to time `j` and `k` until the new diff reaches the terminal.
+Use `--long-diff` with either benchmark to exercise an 81-line insertion.
+
+- [Git operations and parsers](src/lazysnake/git) handle repository data and snapshots.
+- [Staging](src/lazysnake/staging.py) builds partial patches for `git apply --cached`.
+- [Rebase](src/lazysnake/rebase.py) prepares the sequence and message editors.
+- [The Textual app](src/lazysnake/ui/app.py) coordinates refresh, layout and undo.
+- [Panel actions](src/lazysnake/ui/actions) connect user commands to Git.
 
 ## Troubleshooting
 
-| Symptom | Cause and fix |
-| ------- | ------------- |
-| `lazysnake: not a git repository: <path>` at startup | Started outside a repository; exits 1. Run inside one or pass a path: `uv run lazysnake ~/code/myproject`. |
-| `$EDITOR` never opens for commit / amend / reword | By design: those use the built-in dialog (`ctrl+enter` submits). `$EDITOR`/`$VISUAL` is only consulted by `E` (open file) — unset, it warns and does nothing. git itself never waits on an editor (`GIT_EDITOR` is pinned to `true`). |
-| `y` / `Y` copy does nothing over SSH | Copy emits an OSC 52 sequence; the terminal must honor it (kitty, WezTerm, alacritty, foot do; macOS Terminal and gnome-terminal do not). The toast still shows the copied text either way. |
-| `config.toml` changes seem ignored | A malformed file never blocks startup — defaults apply silently. Unknown `[keys]` sections or action ids, and duplicate keys within a panel, are reported as `keymap:` warning notifications at startup. |
-| Tests fail on an old git | Fixtures create repos with `git init -b main`, which needs git ≥ 2.28. The app itself only parses `git status --porcelain=v2` (git ≥ 2.11). |
-| UI cramped in a small terminal | No hard minimum is enforced: the sidebar is fixed-width (46 cells by default) and the commit dialog is 84 wide, so narrow windows squeeze the panes. Widen the terminal or lower `sidebar_width`. |
+| Symptom | What to try |
+| --- | --- |
+| Cannot open the repository | Run `git status` in it and pass the path with `-C`. Install a current Git if a subcommand or option is unavailable |
+| Editor does not open | Commit, amend and reword use the built-in dialog. For `E` set `EDITOR` or `VISUAL` |
+| Copy over SSH does nothing | Check whether your terminal and multiplexer allow OSC 52 clipboard access |
+| A key behaves differently in another panel | Check `?` for that panel's bindings and use the menu to run a global action |
+| Terminal feels cramped | Hide the log with `@`. In short windows the focused panel expands. Use `1`–`5` to switch |
+| A remote command needs authentication | Set up your Git credential helper or SSH agent in a terminal first |
 
 ## License
 

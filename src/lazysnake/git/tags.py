@@ -8,7 +8,7 @@ SEP = "\x1f"
 # %(*objectname) is the dereferenced commit for annotated tags, empty for
 # lightweight ones — preferring it means "checkout tag" always lands on a commit.
 FORMAT = (
-    f"%(refname:short){SEP}%(objectname){SEP}%(*objectname){SEP}"
+    f"%(refname:strip=2){SEP}%(objectname){SEP}%(*objectname){SEP}"
     f"%(contents:subject){SEP}%(creatordate:short)"
 )
 
@@ -20,6 +20,7 @@ class Tag:
     annotated: bool = False
     subject: str = ""
     when: str = ""
+    object_id: str = ""  # keeps an annotated tag distinct from the commit it names
 
 
 def parse_tags(data: str) -> list[Tag]:
@@ -36,6 +37,7 @@ def parse_tags(data: str) -> list[Tag]:
                 annotated=bool(deref),
                 subject=subject,
                 when=when,
+                object_id=obj,
             )
         )
     # Newest first when dates are comparable, otherwise stable.

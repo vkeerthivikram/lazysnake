@@ -17,20 +17,29 @@ and repair the stash list. The snapshot chain is anchored on
 
 from __future__ import annotations
 
+import asyncio
 import os
 import shutil
 import stat
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from lazysnake.git.runner import Git, GitError
+from lazysnake.git.stash import StashList, read_stashes
+
+if TYPE_CHECKING:
+    from lazysnake.git.move_commits import MovedBranches
 
 SNAPSHOT_REF = "refs/lazysnake/snapshots"
 
 _STATE_FILES = (
     "AUTO_MERGE",
+    "BISECT_ANCESTORS_OK",
     "BISECT_EXPECTED_REV",
+    "BISECT_FIRST_PARENT",
+    "BISECT_HEAD",
     "BISECT_LOG",
     "BISECT_NAMES",
     "BISECT_START",
@@ -54,7 +63,7 @@ class Snapshot:
     head: str | None  # HEAD sha, None when the symbolic branch was unborn
     index_tree: str | None  # None when the index was conflicted
     worktree_commit: str
-    stashes: list[str] = field(default_factory=list)  # newest first, as git lists
+    stashes: StashList = ()  # object IDs and reflog messages, newest first
     # Tree behind ``worktree_commit``, recorded by ``capture`` for free —
     # the content identity used to dedupe checkpoints.
     worktree_tree: str = ""
@@ -63,6 +72,7 @@ class Snapshot:
     index_data: bytes | None = None  # exact index, including conflict stages
     git_state: dict[str, bytes | None] = field(default_factory=dict)
     remove_paths: tuple[str, ...] = ()  # app-created untracked files owned by this action
+    move: MovedBranches | None = None
 
     @property
     def content_key(self) -> tuple[object, ...]:
@@ -85,6 +95,7 @@ class Snapshot:
             tuple(sorted(self.refs.items())),
             tuple(sorted(self.git_state.items())),
             self.remove_paths,
+            self.move,
         )
 
 
@@ -101,23 +112,32 @@ async def capture(
     incomplete capture raises :class:`GitError`; callers must not mutate
     until the snapshot is complete.
     """
-    head, head_ref = await _head_state(git)
-
-    refs = await _read_refs(git)
-
-    git_dir = Path((await git.run("rev-parse", "--absolute-git-dir")).strip())
-    index_path = await _index_path(git)
+    # Only metadata reads overlap. TaskGroup joins cancelled siblings
+    # before the caller can release the index lock on error.
+    try:
+        async with asyncio.TaskGroup() as reads:
+            head_state = reads.create_task(_head_state(git))
+            refs_read = reads.create_task(_read_refs(git))
+            directory = reads.create_task(git.git_dir(strict=True))
+            index = reads.create_task(_index_path(git))
+            conflicts = reads.create_task(git.run("ls-files", "-u"))
+            stash = reads.create_task(read_stashes(git))
+    except ExceptionGroup as errors:
+        # Callers report the failing Git command and block the mutation.
+        raise errors.exceptions[0] from errors
+    head, head_ref = head_state.result()
+    refs = refs_read.result()
+    git_dir = directory.result()
+    index_path = index.result()
     try:
         index_data = index_path.read_bytes() if index_path.exists() else None
     except OSError as err:
         raise _snapshot_error("read index", str(err)) from err
 
     # An unmerged index has no tree representation; retain its exact bytes.
-    unmerged = await git.run("ls-files", "-u")
-    index_tree = None if unmerged else (await git.run("write-tree")).strip()
+    index_tree = None if conflicts.result() else (await git.run("write-tree")).strip()
     git_state = _capture_git_state(git_dir)
-    stash_out = await git.run("stash", "list", "--format=%H")
-    stashes = [line.strip() for line in stash_out.splitlines() if line.strip()]
+    stashes = stash.result()
 
     # Worktree content via a temporary index (real index untouched):
     # seed from HEAD, then absorb worktree changes incl. untracked files.
@@ -145,7 +165,15 @@ async def capture(
     parent = previous_snapshot or head
     if parent:
         args.extend(["-p", parent])
-    worktree_commit = (await git.run(*args)).strip()
+    # Private checkpoints must also work in fresh installations where Git
+    # has no author identity. Never change identity for actual user commits.
+    identity = {
+        "GIT_AUTHOR_NAME": "lazysnake",
+        "GIT_AUTHOR_EMAIL": "snapshot@lazysnake.invalid",
+        "GIT_COMMITTER_NAME": "lazysnake",
+        "GIT_COMMITTER_EMAIL": "snapshot@lazysnake.invalid",
+    }
+    worktree_commit = (await git.run(*args, env_extra=identity)).strip()
     await git.run("update-ref", SNAPSHOT_REF, worktree_commit)
 
     return Snapshot(
@@ -162,6 +190,20 @@ async def capture(
     )
 
 
+def _created_path(root: Path, rel_path: str) -> Path:
+    # A parent directory may have been replaced since the action. Unlinking
+    # a symlink itself is safe, but following one to delete a child isn't.
+    path = Path(rel_path)
+    if (
+        not path.parts
+        or path.anchor
+        or ".." in path.parts
+        or any((root / parent).is_symlink() for parent in path.parents if parent.parts)
+    ):
+        raise _snapshot_error("remove app-created path", f"unsafe path: {rel_path}")
+    return root / path
+
+
 async def restore(git: Git, snap: Snapshot) -> None:
     """Return the repository to the snapshotted state.
 
@@ -169,20 +211,41 @@ async def restore(git: Git, snap: Snapshot) -> None:
     the snapshot knew about is put back exactly, including index vs worktree
     splits, untracked file contents, and the stash list.
     """
-    head_before, _ = await _head_state(git)
-    git_dir = Path((await git.run("rev-parse", "--absolute-git-dir")).strip())
+    for rel_path in snap.remove_paths:
+        _created_path(git.repo_root, rel_path)
+    head_before, branch_before = await _head_state(git)
+    git_dir = await git.git_dir(strict=True)
     snapshot_tree = (
         snap.worktree_tree
         or (await git.run("rev-parse", f"{snap.worktree_commit}^{{tree}}")).strip()
     )
 
     current_refs = await _read_refs(git)
+    # While paused, rebase detaches HEAD and stores the branch it will
+    # move on completion. Undoing that completion must also rewind the
+    # checked-out branch, otherwise --continue rejects the new tip.
+    active_ref = snap.head_ref
+    if not active_ref and branch_before and branch_before.startswith("refs/heads/"):
+        for directory in ("rebase-merge", "rebase-apply"):
+            original = snap.git_state.get(f"{directory}/head-name")
+            if original and os.fsdecode(original.rstrip(b"\r\n")) == branch_before:
+                active_ref = branch_before
+                break
+    # Bisect's per-worktree refs are part of its state, like BISECT_LOG.
+    # Leaving a later verdict behind changes which commit Git tests next.
+    for ref, tip in current_refs.items():
+        if ref.startswith("refs/bisect/") and ref not in snap.refs:
+            await git.run("update-ref", "-d", ref, tip)
     # Restore the active branch tip and recreate refs deleted since capture.
     # Leave every other existing tip alone: it may have advanced outside this
     # action, and undo must not silently rewind unrelated refs.
     for ref, sha in snap.refs.items():
         current = current_refs.get(ref)
-        if current is None or (ref == snap.head_ref and snap.head is not None):
+        if (
+            current is None
+            or (ref == active_ref and snap.head is not None)
+            or ref.startswith("refs/bisect/")
+        ):
             if current != sha:
                 await git.run("update-ref", ref, sha)
 
@@ -207,7 +270,7 @@ async def restore(git: Git, snap: Snapshot) -> None:
     victims = [p for p in gone.split("\0") if p]
     if victims:
         for i in range(0, len(victims), 100):
-            chunk = victims[i : i + 100]
+            chunk = [f":(literal){path}" for path in victims[i : i + 100]]
             await git.run("rm", "-q", "-f", "--ignore-unmatch", "--", *chunk)
 
     if snap.head is None:
@@ -237,10 +300,7 @@ async def restore(git: Git, snap: Snapshot) -> None:
     _restore_git_state(git_dir, snap.git_state)
 
     for rel_path in snap.remove_paths:
-        path = Path(rel_path)
-        if path.is_absolute() or ".." in path.parts:
-            raise _snapshot_error("remove app-created path", f"unsafe path: {rel_path}")
-        (git.repo_root / path).unlink(missing_ok=True)
+        _created_path(git.repo_root, rel_path).unlink(missing_ok=True)
 
     await _restore_stashes(git, snap.stashes)
 
@@ -275,6 +335,7 @@ async def _read_refs(git: Git) -> dict[str, str]:
         "refs/heads",
         "refs/remotes",
         "refs/tags",
+        "refs/bisect",
     )
     refs: dict[str, str] = {}
     for row in output.splitlines():
@@ -286,7 +347,7 @@ async def _read_refs(git: Git) -> dict[str, str]:
 
 
 async def _index_path(git: Git) -> Path:
-    raw = (await git.run("rev-parse", "--git-path", "index")).strip()
+    raw = (await git.run("rev-parse", "--git-path", "index")).removesuffix("\n")
     path = Path(raw)
     return path if path.is_absolute() else git.repo_root / path
 
@@ -399,28 +460,31 @@ def _snapshot_error(action: str, detail: str) -> GitError:
     return GitError(["snapshot", action], 128, "", detail)
 
 
-async def _restore_stashes(git: Git, wanted: list[str]) -> None:
+async def _restore_stashes(git: Git, wanted: StashList) -> None:
     """Make the stash list equal ``wanted`` (newest first)."""
 
-    async def current() -> list[str]:
-        out = await git.run("stash", "list", "--format=%H")
-        return [line.strip() for line in out.splitlines() if line.strip()]
-
-    have = await current()
-    have_set = set(have)
-
-    # Re-add missing stashes oldest-first so the final order matches.
-    for sha in reversed(wanted):
-        if sha not in have_set:
-            await git.run("stash", "store", "-m", "lazysnake undo", sha)
-            have_set.add(sha)
-
-    # Drop stashes that did not exist at snapshot time.
-    wanted_set = set(wanted)
-    while True:
-        have = await current()
-        extra = next((sha for sha in have if sha not in wanted_set), None)
-        if extra is None:
-            return
-        index = have.index(extra)
+    have = await read_stashes(git)
+    remaining = len(wanted)
+    extras = []
+    for index in range(len(have) - 1, -1, -1):
+        if remaining and have[index] == wanted[remaining - 1]:
+            remaining -= 1
+        else:
+            extras.append(index)
+    # To undo dropping a middle row, rebuild the missing prefix over the
+    # existing list before dropping superseded rows. Position matters when
+    # two entries reference the same stash object.
+    prefix = wanted[:remaining]
+    for sha, message in reversed(prefix):
+        await git.run("stash", "store", "-m", message, sha)
+        have = ((sha, message), *have)
+        if await read_stashes(git) != have:
+            raise _snapshot_error("stash", "Could not recreate the saved stash order.")
+    for extra in extras:
+        if await read_stashes(git) != have:
+            raise _snapshot_error("stash", "Stash changed during restore.")
+        index = len(prefix) + extra
         await git.run("stash", "drop", f"stash@{{{index}}}")
+        have = have[:index] + have[index + 1 :]
+    if extras and await read_stashes(git) != wanted:
+        raise _snapshot_error("stash", "Could not restore the saved stash list.")

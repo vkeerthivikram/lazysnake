@@ -4,6 +4,8 @@
 
 #sidebar { width: 46; min-width: 30; }
 
+#sidebar ListView > _TextItem { min-width: 100%; box-sizing: content-box; }
+
 #main { width: 1fr; padding-left: 1; }
 
 StatusBar {
@@ -18,6 +20,15 @@ BranchesPanel { height: 2fr; border: round $panel; }
 CommitsPanel { height: 2fr; border: round $panel; }
 StashPanel { height: 1fr; border: round $panel; }
 TagsPanel { height: 1fr; border: round $panel; }
+FilesPanel, BranchesPanel, CommitsPanel, StashPanel, TagsPanel {
+    min-height: 3;
+    border-title-color: $text-muted;
+    border-subtitle-color: $text-muted;
+}
+App.compact #sidebar > ListView { height: 3; }
+App.compact #sidebar > ListView.current { height: 1fr; }
+App.tiny #sidebar > ListView { display: none; }
+App.tiny #sidebar > ListView.current { display: block; }
 
 FilesPanel:focus,
 BranchesPanel:focus,
@@ -25,36 +36,45 @@ CommitsPanel:focus,
 StashPanel:focus,
 TagsPanel:focus {
     border: round $accent;
+    border-title-color: $accent;
 }
 
 MainView { height: 1fr; border: round $panel; }
+MainView:focus { border: round $accent; }
 
 DiffView { height: 1fr; border: round $panel; overflow-x: auto; }
-DiffView ListItem { width: auto; }
+DiffView:focus { border: round $accent; }
+DiffView > .diff--cursor { background: $block-cursor-blurred-background; }
+DiffView:focus > .diff--cursor { background: $block-cursor-background; }
+DiffView > .diff--marked { background: $accent 24%; }
+DiffView > .diff--selected { background: $accent 45%; }
+FilesPanel FileItem.marked { border-left: thick $accent; background: $accent 20%; }
+FilesPanel FileItem.marked.-highlight { background: $accent 40%; }
 
 CommandLog { height: 8; border: round $panel; }
+CommandLog:focus { border: round $accent; }
 
 /* ---- todo / recent / worktree modals ---- */
 
-#todo-box, #recent-box, #worktree-box, #submodule-box, #grep-box {
+#todo-box, #recent-box, #worktree-box, #submodule-box {
     width: 84;
     max-width: 95%;
-    height: auto;
-    max-height: 80%;
+    height: 85%;
     background: $surface;
     border: round $accent;
     padding: 1 2;
 }
 
-#todo-list, #recent-list, #worktree-list, #submodule-list, #grep-list {
-    height: auto;
-    max-height: 20;
+#todo-list, #recent-list, #worktree-list, #submodule-list {
+    height: 1fr;
 }
 
 /* ---- modals ---- */
 
-ConfirmScreen { align: center middle; }
-CommitScreen { align: center middle; }
+ConfirmScreen, CommitScreen, InputScreen, RebaseTodoScreen,
+RecentReposScreen, WorktreeScreen, SubmodulesScreen, GrepScreen {
+    align: center middle;
+}
 
 ConfirmScreen > Vertical {
     width: 60;
@@ -65,7 +85,7 @@ ConfirmScreen > Vertical {
     padding: 1 2;
 }
 
-#commit-box {
+#commit-box, #input-box {
     width: 70;
     max-width: 95%;
     height: auto;
@@ -74,7 +94,12 @@ ConfirmScreen > Vertical {
     padding: 1 2;
 }
 
-#confirm-prompt { padding-bottom: 1; }
-#confirm-buttons, #commit-buttons { height: auto; align-horizontal: center; padding-top: 1; }
-#commit-msg { height: 10; }
+#input-label, #confirm-prompt { width: 100%; }
+#confirmation-scroll { height: auto; max-height: 50vh; padding-bottom: 1; }
+#confirm-buttons, #commit-buttons, #input-buttons {
+    height: auto; align-horizontal: center; padding-top: 1;
+}
+#commit-box { height: 22; max-height: 96%; }
+#commit-msg { height: 1fr; }
+#commit-length { height: 1; }
 #commit-label { padding-bottom: 1; }

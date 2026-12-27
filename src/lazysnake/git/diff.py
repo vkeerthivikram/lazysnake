@@ -6,6 +6,7 @@ files) that selected hunks can be rebuilt into a patch ``git apply`` accepts.
 
 from __future__ import annotations
 
+import codecs
 import enum
 import io
 import re
@@ -95,7 +96,9 @@ class FileDiff:
 _HUNK_RE = re.compile(
     r"^@@ -(?P<os>\d+)(?:,(?P<oc>\d+))? \+(?P<ns>\d+)(?:,(?P<nc>\d+))? @@(?: (?P<section>.*))?$"
 )
-_DIFF_GIT_RE = re.compile(r"^diff --git a/(?P<a>.+) b/(?P<b>.+)$")
+_DIFF_GIT_RE = re.compile(
+    r'^diff --git (?P<a>"(?:[^"\\]|\\.)*"|a/.+) (?P<b>"(?:[^"\\]|\\.)*"|b/.+)$'
+)
 
 
 def parse_diff(
@@ -116,7 +119,9 @@ def parse_diff(
     file_additions = file_deletions = 0
 
     for raw_line in io.StringIO(text):
-        line = raw_line.rstrip("\r\n")
+        # Git always uses LF as its patch separator. A preceding CR is
+        # part of the blob, and must round-trip through partial staging.
+        line = raw_line.removesuffix("\n")
         if line.startswith("diff --git "):
             if cur is not None:
                 if hunk is not None and hunk_kept:
@@ -199,10 +204,23 @@ def parse_diff(
     return files
 
 
+def _path(value: str) -> str:
+    """Git adds a tab after space-containing paths and C-quotes unusual bytes."""
+    value = value.removesuffix("\t")
+    if value.startswith('"') and value.endswith('"'):
+        encoded = value[1:-1].encode("utf-8", "surrogateescape")
+        try:
+            return codecs.escape_decode(encoded)[0].decode("utf-8", "surrogateescape")
+        except ValueError:
+            # A capped diff can stop in the middle of a quoted path.
+            pass
+    return value
+
+
 def _new_file_record(git_line: str) -> FileDiff:
     m = _DIFF_GIT_RE.match(git_line)
-    old_path = m.group("a") if m else git_line.removeprefix("diff --git ")
-    new_path = m.group("b") if m else old_path
+    old_path = _path(m.group("a")).removeprefix("a/") if m else git_line.removeprefix("diff --git ")
+    new_path = _path(m.group("b")).removeprefix("b/") if m else old_path
     return FileDiff(
         old_path=old_path,
         new_path=new_path,
@@ -222,21 +240,21 @@ def _absorb_header_line(fd: FileDiff, line: str) -> None:
     elif line.startswith("deleted file mode "):
         fd.is_deleted = True
     elif line.startswith("rename from "):
-        fd.rename_from = line.removeprefix("rename from ")
+        fd.rename_from = _path(line.removeprefix("rename from "))
         fd.old_path = fd.rename_from
     elif line.startswith("rename to "):
-        fd.rename_to = line.removeprefix("rename to ")
+        fd.rename_to = _path(line.removeprefix("rename to "))
         fd.new_path = fd.rename_to
     elif line.startswith("Binary files ") or line.startswith("GIT binary patch"):
         fd.is_binary = True
         fd.header_lines.pop()  # git prints these instead of hunks, not part of an appliable patch
     elif line.startswith("--- "):
         # Authoritative old path (handles spaces the diff --git line cannot).
-        p = line[4:]
+        p = _path(line[4:])
         if p != "/dev/null":
             fd.old_path = p.removeprefix("a/")
     elif line.startswith("+++ "):
-        p = line[4:]
+        p = _path(line[4:])
         if p != "/dev/null":
             fd.new_path = p.removeprefix("b/")
 

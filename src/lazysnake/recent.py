@@ -13,7 +13,7 @@ def load_recent(path: Path | None = None) -> list[str]:
     target = path or STORE_PATH
     try:
         data = json.loads(target.read_text())
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return []
     if not isinstance(data, list):
         return []
@@ -27,6 +27,10 @@ def record_recent(repo_root: Path | str, path: Path | None = None) -> list[str]:
     entries = [p for p in load_recent(target) if p != entry]
     entries.insert(0, entry)
     entries = entries[:MAX_ENTRIES]
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(entries, indent=1))
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(entries, indent=1))
+    except OSError:
+        # A read-only home must not prevent opening a repository.
+        pass
     return entries

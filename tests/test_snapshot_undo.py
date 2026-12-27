@@ -26,6 +26,23 @@ async def _displays(app) -> dict[str, str]:
     return {f.path: f.display for f in parse_status(data).files}
 
 
+async def test_undo_rejects_replaced_parent_before_restoring(repo, tmp_path_factory) -> None:
+    git = Git(repo.root)
+    snap = await capture(git, None, remove_paths=("nested/file",))
+    outside = tmp_path_factory.mktemp("outside")
+    victim = outside / "file"
+    victim.write_bytes(b"unrelated")
+    try:
+        (repo.root / "nested").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("Directory symlinks unavailable")
+    work = repo.write("README.md", "new edit\n")
+    with pytest.raises(GitError, match="unsafe path"):
+        await restore(git, snap)
+    assert victim.read_bytes() == b"unrelated"
+    assert work.read_bytes() == b"new edit\n"
+
+
 async def test_undo_restores_index_vs_worktree_split(repo) -> None:
     repo.write("staged.txt", "base\n")
     repo.write("unstaged.txt", "base\n")
@@ -687,7 +704,7 @@ async def test_ignore_file_is_checkpointed_and_undo_removes_new_file(repo) -> No
         await pilot.pause()
         await app.ignore_file(FileEntry(path="ignored.txt", index_status="?")).wait()
         await pilot.pause()
-        assert (repo.root / ".gitignore").read_text() == "ignored.txt\n"
+        assert (repo.root / ".gitignore").read_text() == "/ignored.txt\n"
         assert app._undo_stack
 
         await app.undo().wait()
@@ -727,7 +744,7 @@ async def test_cancelled_ignore_write_finishes_before_next_write(repo, monkeypat
         await second.wait()
         await pilot.pause()
 
-    assert (repo.root / ".gitignore").read_text().splitlines() == ["first.txt", "second.txt"]
+    assert (repo.root / ".gitignore").read_text().splitlines() == ["/first.txt", "/second.txt"]
 
 
 async def test_cancelled_union_write_finishes_before_following_action(repo, monkeypatch) -> None:
@@ -741,23 +758,23 @@ async def test_cancelled_union_write_finishes_before_following_action(repo, monk
     repo.commit_all("main side")
     repo.git("merge", "feature", check=False)
 
-    import lazysnake.ui.actions.files as files_module
+    import lazysnake.git.conflicts as conflicts_module
 
     started = threading.Event()
     release = threading.Event()
     calls = 0
-    real_write = files_module._atomic_write_text
+    real_write = conflicts_module._replace
 
-    def blocked_write(path: Path, text: str) -> None:
+    def blocked_write(root: Path, path: str, expected: bytes, replacement: bytes) -> None:
         nonlocal calls
         calls += 1
         if calls == 1:
             started.set()
             if not release.wait(5):
                 raise TimeoutError("test write was not released")
-        real_write(path, text)
+        real_write(root, path, expected, replacement)
 
-    monkeypatch.setattr(files_module, "_atomic_write_text", blocked_write)
+    monkeypatch.setattr(conflicts_module, "_replace", blocked_write)
     app = LazysnakeApp(Git(repo.root))
     async with app.run_test() as pilot:
         await app.refresh_state().wait()
@@ -777,4 +794,4 @@ async def test_cancelled_union_write_finishes_before_following_action(repo, monk
         await pilot.pause()
 
     assert (repo.root / "conflict.txt").read_text() == "main\nfeature\n"
-    assert (repo.root / ".gitignore").read_text() == "ignored.txt\n"
+    assert (repo.root / ".gitignore").read_text() == "/ignored.txt\n"

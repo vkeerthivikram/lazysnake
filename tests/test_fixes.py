@@ -279,7 +279,7 @@ async def test_diff_view_caps_rows_and_stages_only_a_visible_complete_line(
         await app.refresh_main().wait()
         await pilot.pause()
 
-        rows = list(app.diff_view.children)
+        rows = app.diff_view.page_rows
         assert len(rows) <= 12
         assert app.diff_view.current_fd is not None
         assert len(app.diff_view.current_fd.hunks) < 4

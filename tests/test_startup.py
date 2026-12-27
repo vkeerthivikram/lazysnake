@@ -1,0 +1,246 @@
+"""Keep the first render small without changing list layout or key handling."""
+
+import asyncio
+import subprocess
+import sys
+
+from lazysnake.git.runner import Git
+from lazysnake.ui.app import LazysnakeApp
+from lazysnake.ui.paged import PAGE_SIZE
+
+
+async def test_first_preview_does_not_wait_for_history(repo, eventually, monkeypatch):
+    repo.write("README.md", "available now\n")
+    git = await Git.discover(repo.root)
+    app = LazysnakeApp(git)
+    release = asyncio.Event()
+    calls = []
+    run = git.run
+
+    async def observe(*args, **kwargs):
+        if args[0] == "log":
+            await release.wait()
+        if args[0] == "diff":
+            calls.append(args)
+        return await run(*args, **kwargs)
+
+    monkeypatch.setattr(git, "run", observe)
+    async with app.run_test() as pilot:
+        try:
+            await eventually(lambda: app.diff_view.current_fd and app._refresh_running)
+            await app.wait_for_refresh()
+            assert any(
+                "available now" in row.text for row in app.screen._compositor.render_strips()
+            )
+        finally:
+            release.set()
+        # _refreshed() would explicitly request a second, forced refresh.
+        await eventually(lambda: not app._refresh_running and app.commits_panel.selected_item)
+        await pilot.pause()
+        assert len(calls) == 1
+
+
+async def test_slow_preview_releases_paint_and_cancels_on_next_key(repo, eventually, monkeypatch):
+    from lazysnake.ui.actions import views
+
+    for name in ("a", "b", "c"):
+        repo.write(name, "base\n")
+    repo.commit_all("three files")
+    for name in ("a", "b", "c"):
+        repo.write(name, f"current-{name}\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        diff = app.diff_view
+        await eventually(lambda: diff.current_fd and not app.workers)
+        started, cancelled = asyncio.Event(), asyncio.Event()
+        calls = []
+        original = views.read_file_diff
+
+        async def observe(git, path, staged, context):
+            calls.append(path)
+            if path == "b":
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+            return await original(git, path, staged, context)
+
+        monkeypatch.setattr(views, "read_file_diff", observe)
+        await pilot.press("j")
+        await eventually(started.is_set)
+        await app.wait_for_refresh()
+        assert app.files_panel.selected_key() == ("b", False)
+        assert diff.current_fd is None
+        assert any("Loading diff" in row.text for row in app.screen._compositor.render_strips())
+        await pilot.press("j")
+        await eventually(cancelled.is_set)
+        await eventually(lambda: diff.current_fd and diff.current_fd.path == "c")
+        await app.wait_for_refresh()
+        assert calls == ["b", "c"]
+        assert any("current-c" in row.text for row in app.screen._compositor.render_strips())
+        assert not repo.git("diff", "--cached")
+
+
+async def test_scrolled_diff_click_stages_only_visible_line(repo, eventually):
+    repo.write("README.md", "initial\n" + "".join(f"selected-{i:03}\n" for i in range(56)))
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test(size=(80, 24)) as pilot:
+        view = app.diff_view
+        await eventually(lambda: view.current_fd)
+        await pilot.press("enter", "end")
+        await eventually(lambda: view.scroll_y > 0)
+        view.scroll_to(y=0, animate=False, immediate=True)
+        await pilot.press("end")
+        await eventually(lambda: view.scroll_y > 0)
+        row = view.page_rows[view.scroll_offset.y + 2]
+        expected = view.current_fd.hunks[row.hunk_index].lines[row.line_index].content
+        await pilot.click(view, offset=(4, 3))
+        await eventually(lambda: view.selected_row is row)
+        await pilot.press("l")
+        await eventually(lambda: bool(app.snapshot.staged_files))
+        assert repo.git("show", ":README.md") == f"initial\n{expected}\n"
+
+
+async def test_long_confirmation_wraps_and_scrolls_without_accepting(repo, eventually):
+    from lazysnake.ui.modals import ConfirmScreen
+
+    app = LazysnakeApp(Git(repo.root))
+    accepted = []
+    async with app.run_test(size=(60, 18)) as pilot:
+        await app._refreshed()
+        app.confirm(
+            "Review these changes\n" + "a path to review\n" * 12 + "Last path",
+            lambda: accepted.append(True),
+        )
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        await pilot.pause()
+        label = app.screen.query_one("#confirm-prompt")
+        assert label.region.width <= label.parent.content_region.width
+        scroll = app.screen.query_one("#confirmation-scroll")
+        assert scroll.max_scroll_y > 1
+        await pilot.press("down", "j")
+        await eventually(lambda: scroll.scroll_y >= 2)
+        await pilot.press("k", "up")
+        await eventually(lambda: scroll.scroll_y == 0)
+        await pilot.press(*["j"] * 10)
+        await pilot.pause()
+        assert any("Last path" in row.text for row in app.screen._compositor.render_strips())
+        await pilot.press("escape")
+        assert not accepted
+
+
+async def test_short_diff_replaces_page_without_stale_staging_coordinates(repo, eventually):
+    repo.write("a", "one\n")
+    repo.write("b", "two\n")
+    repo.commit_all("two files")
+    repo.write("a", "one\n" + "wide\n" * (PAGE_SIZE + 7))
+    repo.write("b", "two\nshort\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test(size=(80, 24)) as pilot:
+        view = app.diff_view
+        await eventually(lambda: view.current_fd and view.current_fd.path == "a")
+        assert len(view.page_rows) == PAGE_SIZE
+        assert not view.children
+        await pilot.press("enter", "end")
+        assert view.page_start == PAGE_SIZE
+        assert view.selected_row.render().plain.endswith("wide")
+        await pilot.press("escape", "j")
+        await eventually(lambda: view.current_fd and view.current_fd.path == "b")
+        assert view.page_start == 0
+        assert len(view.rows) < PAGE_SIZE
+        assert len(view.page_rows) == len(view.rows) == view.virtual_size.height
+        assert all("wide" not in row.text.plain for row in view.page_rows)
+        await app.wait_for_refresh()
+        assert "wide" not in "\n".join(row.text for row in app.screen._compositor.render_strips())
+        await pilot.press("enter", "end", "down")
+        view.index = PAGE_SIZE - 1
+        assert view.position == len(view.rows) - 1
+        assert view.selected_row.render().plain.endswith("short")
+        await pilot.press("l")
+        await eventually(lambda: bool(app.snapshot.staged_files))
+        assert repo.git("diff", "--cached", "--name-only") == "b\n"
+        assert repo.git("show", ":b") == "two\nshort\n"
+        assert repo.git("show", ":a") == "one\n"
+
+
+def test_first_import_skips_optional_screens(tmp_path):
+    # Other tests import these screens during collection. Start with a clean interpreter.
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from lazysnake.ui.app import LazysnakeApp
+
+screens = {"modals", "diff_tools", "patch_editor", "history", "comparison", "conflicts"}
+loaded = {name for name in screens if f"lazysnake.ui.{name}" in sys.modules}
+assert not loaded, loaded
+""",
+        ],
+        cwd=tmp_path,
+        check=True,
+    )
+
+
+async def test_long_sidebar_labels_and_diff_at_80_columns(repo, eventually):
+    path = "界" * 40 + ".txt"
+    repo.write(path, "before\n")
+    repo.commit_all("Long subject " * 10)
+    repo.write(path, "changed " * 40 + "\n")
+
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test(size=(80, 24)) as pilot:
+        await eventually(lambda: app.diff_view.current_fd is not None)
+        await eventually(
+            lambda: app.files_panel.selected_item and app.files_panel.selected_item.region.height
+        )
+        row = app.files_panel.selected_item
+        assert row.entry.path == path
+        assert row.region.height == 1
+        await pilot.press(*["L"] * 6)
+        await eventually(lambda: app.files_panel.scroll_x == app.files_panel.max_scroll_x > 0)
+        await app.wait_for_refresh()
+        line = app.screen._compositor.render_strips()[row.region.y]
+        assert ".txt" in line.crop(0, app.files_panel.region.width).text
+        await pilot.press(*["H"] * 6)
+        await eventually(lambda: app.files_panel.scroll_x == 0)
+        await pilot.press("enter", "L")
+        await eventually(lambda: app.diff_view.scroll_x > 0)
+        await pilot.press("H")
+        await eventually(lambda: app.diff_view.scroll_x == 0)
+        await pilot.press("escape", "3")
+        await eventually(
+            lambda: (
+                app.commits_panel.has_focus
+                and app.commits_panel.selected_item
+                and app.commits_panel.selected_item.region.height == 2
+            )
+        )
+        await pilot.press("L")
+        await eventually(lambda: app.commits_panel.scroll_x == 10)
+        await pilot.press("H", "j")
+        await eventually(lambda: app.commits_panel.selected_item.commit.subject == "initial commit")
+
+
+async def test_last_cells_of_tabbed_wide_diff_are_visible(repo, eventually):
+    original = "x\t" * 38 + "最終行"
+    repo.write("README.md", original + "\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test(size=(80, 24)) as pilot:
+        diff = app.diff_view
+        await eventually(lambda: diff.current_fd and not app.workers)
+        await pilot.press("enter", "end")
+        await eventually(lambda: diff.selected_line and diff.selected_line.content == original)
+        assert diff.virtual_size.height == len(diff.page_rows)
+        assert diff.virtual_size.width > 280
+        diff.scroll_to(x=diff.max_scroll_x, animate=False)
+        await eventually(lambda: diff.scroll_x == diff.max_scroll_x and diff.scroll_x > 220)
+        await app.wait_for_refresh()
+        # Inspect actual cells at the far right, including double-width characters.
+        y = diff.scrollable_content_region.y + diff.index - diff.scroll_offset.y
+        assert "最終行" in app.screen._compositor.render_strips()[y].text
+        await pilot.press("l")
+        await eventually(lambda: app.snapshot.staged_files)
+        assert original in repo.git("show", ":README.md")

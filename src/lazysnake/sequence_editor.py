@@ -18,9 +18,11 @@ def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print("usage: python -m lazysnake.sequence_editor PLAN TODO", file=sys.stderr)
         return 2
-    plan = json.loads(Path(argv[1]).read_text())
+    plan = json.loads(Path(argv[1]).read_text(encoding="utf-8"))
     todo = Path(argv[2])
-    todo.write_text(rewrite_todo(todo.read_text(), plan.get("ops", {}), order=plan.get("order")))
+    original = todo.read_text(encoding="utf-8", errors="surrogateescape")
+    updated = rewrite_todo(original, plan.get("ops", {}), order=plan.get("order"))
+    todo.write_text(updated, encoding="utf-8", errors="surrogateescape", newline="\n")
     return 0
 
 

@@ -1,0 +1,246 @@
+"""Compare LazyGit and LazySnake in 125x42 POSIX pseudo-terminals on 500 commits.
+
+Run with uv run scripts/compare_lazygit.py [--lazygit /path/to/lazygit].
+Startup spans process launch through the first emitted changed line. Stage and
+unstage span sending Space through the new blob appearing in the index. Full
+byte verification, redraw and the interval between actions are outside those
+action timings. With --navigation the fixture has two edited files, and j/k
+times include the next diff's unique changed text reaching the terminal.
+No existing repository, personal Git config or remote is used.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import errno
+import os
+import select
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from time import perf_counter
+from unittest.mock import patch
+
+from benchmark_actions import elapsed, prepare
+
+from lazysnake.git.runner import Git
+
+if os.name == "posix":
+    import fcntl
+    import termios
+
+
+def environment(home: Path, *, navigation: bool = False) -> dict[str, str]:
+    config = home / ".config/lazygit/config.yml"
+    config.parent.mkdir(parents=True)
+    config.write_text(
+        "disableStartupPopups: true\nupdate:\n  method: never\ngit:\n  autoFetch: false\n"
+        # Otherwise LazyGit initially selects the root and renders *both*
+        # files, so the first j would select the first file, not the second.
+        + ("gui:\n  showFileTree: false\n" if navigation else ""),
+        newline="\n",
+    )
+    return {
+        "HOME": str(home),
+        "PATH": os.environ.get("PATH", os.defpath),
+        "LC_ALL": "C.UTF-8",
+        "TERM": "xterm-256color",
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_TERMINAL_PROMPT": "0",
+        "XDG_CONFIG_HOME": str(home / ".config"),
+        "XDG_STATE_HOME": str(home / ".local/state"),
+        "XDG_CACHE_HOME": str(home / ".cache"),
+    }
+
+
+def attach_terminal() -> None:
+    os.setsid()
+    fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+
+class Terminal:
+    """Drain output while waiting and answer the startup detection probes."""
+
+    def __init__(self, fd: int) -> None:
+        self.fd = fd
+        self.tail = b""
+
+    def poll(self, timeout: float, marker: bytes = b"Edited") -> bool:
+        if not select.select([self.fd], [], [], timeout)[0]:
+            return False
+        try:
+            data = os.read(self.fd, 65536)
+        except OSError as exc:
+            if exc.errno == errno.EIO:  # Linux PTY after the slave closes
+                return False
+            raise
+        # LazyGit otherwise waits one second for a device identity response.
+        # Keep a short suffix to detect escape sequences split across reads.
+        chunk = self.tail + data
+        for query, reply in (
+            (b"\x1b[c", b"\x1b[?1;2c"),
+            (b"\x1b[0c", b"\x1b[?1;2c"),
+            (b"\x1b[18t", b"\x1b[8;42;125t"),
+        ):
+            if query in chunk[max(0, len(self.tail) - len(query) + 1) :]:
+                os.write(self.fd, reply)
+        self.tail = chunk[-16:]
+        return marker in chunk[max(0, len(chunk) - len(data) - len(marker) + 1) :]
+
+    def settle(self) -> None:
+        deadline = perf_counter() + 0.28
+        while (remaining := deadline - perf_counter()) > 0:
+            self.poll(remaining)
+
+
+async def measure(
+    repo: Path, command: list[str], reps: int, navigation: bool = False, long_diff: bool = False
+) -> dict[str, list[float]]:
+    git = Git(repo, timeout=10)
+    original = await prepare(git, 500)
+    if long_diff:
+        (repo / "sample.txt").write_text("Edited\n" + "added row\n" * 80 + original, newline="\n")
+    modified = (repo / "sample.txt").read_text()
+    before = bytes.fromhex(await git.run("hash-object", "--stdin", input=original))
+    after = bytes.fromhex(await git.run("hash-object", "--stdin", input=modified))
+    index = repo / ".git/index"
+    if before not in index.read_bytes() or after in index.read_bytes():
+        raise RuntimeError("Unexpected fixture index")
+    if (await git.run("rev-list", "--count", "HEAD")).strip() != "500":
+        raise RuntimeError("Unexpected fixture history")
+    samples: dict[str, list[float]] = {"startup": [], "stage": [], "unstage": []}
+    if navigation:
+        (repo / "revision.txt").write_text("ZZZZZZ\n", newline="\n")
+        samples = {"startup": [], "next": [], "previous": []}
+    master, slave = os.openpty()
+    tty = Terminal(master)
+    proc = None
+    try:
+        try:
+            termios.tcsetwinsize(slave, (42, 125))
+            start = perf_counter()
+            proc = subprocess.Popen(
+                command,
+                cwd=repo,
+                stdin=slave,
+                stdout=slave,
+                stderr=slave,
+                preexec_fn=attach_terminal,
+            )
+        finally:
+            os.close(slave)
+        while not tty.poll(0.05, b"ZZZZZZ" if navigation else b"Edited"):
+            if perf_counter() - start > 8 or proc.poll() is not None:
+                raise RuntimeError(f"{command[0]} did not render the changed line")
+        samples["startup"].append(elapsed(start))
+        for _ in range(reps):
+            if navigation:
+                for name, key, marker in (("next", b"j", b"Edited"), ("previous", b"k", b"ZZZZZZ")):
+                    tty.settle()
+                    start = perf_counter()
+                    os.write(master, key)
+                    while not tty.poll(0.05, marker):
+                        if perf_counter() - start > 8 or proc.poll() is not None:
+                            raise RuntimeError(f"{command[0]} did not show {name} file")
+                    samples[name].append(elapsed(start))
+                continue
+            for action, expected, previous, content in (
+                ("stage", after, before, modified),
+                ("unstage", before, after, original),
+            ):
+                tty.settle()
+                start = perf_counter()
+                os.write(master, b" ")
+                while True:
+                    current = index.read_bytes()
+                    if expected in current and previous not in current:
+                        break
+                    if perf_counter() - start > 8 or proc.poll() is not None:
+                        raise RuntimeError(f"{command[0]} failed to {action} sample.txt")
+                    tty.poll(0.0004)
+                samples[action].append(elapsed(start))
+                if await git.run("show", ":sample.txt") != content:
+                    raise RuntimeError(f"Incorrect index after {action}")
+                if (repo / "sample.txt").read_bytes() != modified.encode():
+                    raise RuntimeError(f"Working file changed after {action}")
+        tty.settle()
+        os.write(master, b"q")
+        deadline = perf_counter() + 4
+        while proc.poll() is None and perf_counter() < deadline:
+            tty.poll(0.025)
+        if proc.poll() != 0:
+            raise RuntimeError(f"{command[0]} did not exit cleanly, status {proc.returncode}")
+        if navigation:
+            if await git.run("diff", "--cached", "--name-only"):
+                raise RuntimeError("Navigation modified the index")
+            if (repo / "revision.txt").read_bytes() != b"ZZZZZZ\n" or (
+                repo / "sample.txt"
+            ).read_bytes() != modified.encode():
+                raise RuntimeError("Navigation modified the worktree")
+        return samples
+    finally:
+        os.close(master)
+        if proc is not None and proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait(timeout=3)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--lazygit", default="lazygit", help="LazyGit binary (default PATH)")
+    parser.add_argument("--zipapp", type=Path, help="also measure the standalone LazySnake archive")
+    parser.add_argument("--runs", type=int, default=6, help="sessions per app")
+    parser.add_argument("--reps", type=int, default=3, help="action pairs per session")
+    parser.add_argument("--navigation", action="store_true", help="measure j/k through diff output")
+    parser.add_argument("--long-diff", action="store_true", help="use an 81-line insertion")
+    args = parser.parse_args()
+    if os.name != "posix":
+        parser.error("this benchmark needs a POSIX pseudo-terminal")
+    if not (1 <= args.runs <= 100 and 1 <= args.reps <= 100):
+        parser.error("--runs and --reps must each be between 1 and 100")
+    lazygit = shutil.which(args.lazygit)
+    if not lazygit:
+        parser.error("LazyGit executable not found. Supply --lazygit PATH")
+    commands = {
+        "LazyGit": [str(Path(lazygit).resolve())],
+        "LazySnake": [sys.executable, "-m", "lazysnake"],
+    }
+    if args.zipapp is not None:
+        if not args.zipapp.is_file():
+            parser.error("LazySnake archive not found. Supply --zipapp PATH")
+        commands["LazySnake.pyz"] = [sys.executable, "-IS", str(args.zipapp.resolve())]
+    readings: dict[str, dict[str, list[float]]] = {name: {} for name in commands}
+    for run in range(args.runs):
+        order = reversed(commands) if run % 2 else iter(commands)
+        for name in order:
+            with tempfile.TemporaryDirectory() as temp:
+                home = Path(temp)
+                repo = home / "repo"
+                repo.mkdir()
+                with patch.dict(
+                    os.environ, environment(home, navigation=args.navigation), clear=True
+                ):
+                    samples = asyncio.run(
+                        measure(repo, commands[name], args.reps, args.navigation, args.long_diff)
+                    )
+            print(f"Run {run + 1} {name} (ms)", flush=True)
+            for action, times in samples.items():
+                readings[name].setdefault(action, []).extend(times)
+                print(f"  {action:<8}", ", ".join(f"{t:.1f}" for t in times), flush=True)
+    scope = "j/k to changed line" if args.navigation else "Space to index change"
+    print(f"Medians in ms (startup to changed line, {scope})")
+    for name, results in readings.items():
+        print(name, *(f"{key} {statistics.median(vals):.1f}" for key, vals in results.items()))
+
+
+if __name__ == "__main__":
+    main()

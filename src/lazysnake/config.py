@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import TypeVar
 
 CONFIG_PATH = Path.home() / ".config" / "lazysnake" / "config.toml"
+RENDERERS = ("numbered", "compact", "whitespace")
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,8 @@ class Config:
     log_limit: int = 500
     custom_commands: tuple[CustomCommand, ...] = ()
     key_overrides: dict[str, dict[str, str]] = field(default_factory=dict)
+    rename_similarity: int = 50
+    diff_renderers: tuple[str, ...] = RENDERERS
 
 
 def _parse_custom(raw: object) -> list[CustomCommand]:
@@ -75,7 +78,7 @@ def load_config(path: Path | None = None) -> Config:
     target = path or CONFIG_PATH
     try:
         raw = tomllib.loads(target.read_text())
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError):
         return Config()
 
     _ValueT = TypeVar("_ValueT")
@@ -84,15 +87,23 @@ def load_config(path: Path | None = None) -> Config:
         value = raw.get(key, default)
         try:
             return cast(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return default
 
+    configured = raw.get("diff_renderers", [])
+    renderers = (
+        tuple(dict.fromkeys(r for r in configured if r in RENDERERS))
+        if isinstance(configured, list)
+        else ()
+    )
     return Config(
+        diff_renderers=renderers or RENDERERS,
         # The layout CSS enforces min-width: 30 on #sidebar; keep the
         # clamp at the same floor so config cannot promise what CSS denies.
         sidebar_width=max(30, get("sidebar_width", 46, int)),
         poll_seconds=min(60.0, max(0.5, get("poll_seconds", 2.0, float))),
         log_limit=max(50, get("log_limit", 500, int)),
+        rename_similarity=min(100, max(1, get("rename_similarity", 50, int))),
         custom_commands=tuple(_parse_custom(raw.get("custom"))),
         key_overrides=_parse_keys(raw.get("keys")),
     )

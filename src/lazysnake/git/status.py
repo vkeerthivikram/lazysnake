@@ -20,6 +20,19 @@ import re
 from lazysnake.git.models import FileEntry, RepoSnapshot
 from lazysnake.git.runner import Git
 
+
+async def status_records(git: Git, similarity: int) -> str:
+    """Use the same rename threshold for a review and its final safety check."""
+    return await git.run(
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "--untracked-files=all",
+        f"--find-renames={similarity}%",
+        "-z",
+    )
+
+
 _AB_RE = re.compile(r"^# branch\.ab \+(\d+) -(\d+)$")
 
 

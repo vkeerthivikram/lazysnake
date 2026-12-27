@@ -13,7 +13,7 @@ from lazysnake.ui.panels import DiffRow
 
 def _row_lines(app) -> list[tuple[str, int]]:
     out = []
-    for child in app.diff_view.children:
+    for child in app.diff_view.page_rows:
         if isinstance(child, DiffRow) and child.line_index is not None:
             pl = app.diff_view.current_fd.hunks[child.hunk_index].lines[child.line_index]
             if pl.new_no is not None:

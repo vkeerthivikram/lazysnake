@@ -63,7 +63,7 @@ async def test_stage_single_line_through_diff_view(repo, eventually) -> None:
         await eventually(lambda: app.diff_view.current_fd is not None)
 
         # Move to the "+line 2 changed" row.
-        for i, child in enumerate(app.diff_view.children):
+        for i, child in enumerate(app.diff_view.page_rows):
             if isinstance(child, DiffRow) and child.line_index is not None:
                 pl = app.diff_view.current_fd.hunks[child.hunk_index].lines[child.line_index]
                 if pl.kind.name == "ADDITION" and pl.content == "line 2 changed":

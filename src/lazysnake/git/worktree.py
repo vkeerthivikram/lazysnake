@@ -23,7 +23,8 @@ def parse_worktrees(data: str) -> list[Worktree]:
     """Parse porcelain blocks separated by blank lines."""
     worktrees: list[Worktree] = []
     current: Worktree | None = None
-    for line in data.splitlines():
+    # With -z even line breaks and quoted path components remain literal.
+    for line in data.split("\0") if "\0" in data else data.splitlines():
         if not line.strip():
             current = None
             continue

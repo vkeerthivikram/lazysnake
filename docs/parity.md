@@ -1,0 +1,404 @@
+# LazyGit workflow coverage
+
+Track behavior against [LazyGit v0.69.0](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md), Git blob
+`757f156f46c044dbd8e135341bcbbb0031a8c65b`. The reference contains **342 binding rows
+in 23 contexts** and 181 distinct action labels. A row can list several
+keys. The same label can refer to different objects. For example, lines
+343–367 repeat the actions at 249–273 for the other side of a diff.
+
+## Reading the inventory
+
+- **Mapped** means the user can achieve the primary result through a built-in
+  workflow. The key or number of steps may differ.
+- **Limited** means a related workflow exists with missing behavior, a different
+  scope or an unconfirmed interaction.
+- **Open** means no corresponding built-in workflow was located in that context.
+  A custom shell command alone does not close a gap.
+
+Numbers below are **inclusive line numbers in the linked reference**. Every
+binding row belongs to exactly one column. These are source-level mappings.
+The totals describe the keyboard document. Product equivalence and test
+outcomes require separate verification. The evidence links identify relevant
+source and focused tests. Some tests cover only a subset of their section.
+
+For actual keys see the [local keymap](../src/lazysnake/keymap.py),
+[usage guide](../README.md#keybindings) and `?` in the active panel. For example,
+Files → Space stages the selected file in both clients. LazySnake uses
+`Ctrl+Y` for redo and `r` to refresh. In Commits, `C` requests a
+cherry-pick in LazySnake. Check the active panel before using familiar keys.
+
+| Context | Rows | Mapped | Limited | Open |
+| --- | ---: | --- | --- | --- |
+| [Global keybindings](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L9-L38) | 30 | 9-12, 15-20, 22-27, 29-34, 36 | 13-14, 21, 28, 35, 37-38 | — |
+| [List panel navigation](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L44-L55) | 12 | 44-47, 52-55 | 48-51 | — |
+| [Commit files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L61-L76) | 16 | 61-62, 64, 66-69, 72-76 | 63, 65, 70-71 | — |
+| [Commit message](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L82-L87) | 6 | 82-87 | — | — |
+| [Commit summary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L93-L94) | 2 | 93-94 | — | — |
+| [Commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L100-L139) | 40 | 100-121, 124-134, 136-139 | 122-123, 135 | — |
+| [Confirmation panel](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L145-L147) | 3 | 145-147 | — | — |
+| [Files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L153-L182) | 30 | 153-162, 164-182 | 163 | — |
+| [Input prompt](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L188-L189) | 2 | 188-189 | — | — |
+| [Local branches](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L195-L222) | 28 | 195-201, 203-222 | 202 | — |
+| [Main panel (merging)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L228-L241) | 14 | 228-235, 238-241 | 236-237 | — |
+| [Main panel (normal)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L247-L273) | 27 | 247-254, 256-261, 263-269, 271-273 | 255, 262, 270 | — |
+| [Menu](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L279-L281) | 3 | 279-281 | — | — |
+| [Reflog](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L287-L303) | 17 | 287-298, 300-303 | 299 | — |
+| [Remote branches](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L309-L324) | 16 | 309-324 | — | — |
+| [Remotes](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L330-L337) | 8 | 330-337 | — | — |
+| [Secondary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L343-L367) | 25 | 343-348, 350-355, 357-363, 365-367 | 349, 356, 364 | — |
+| [Stash](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L373-L382) | 10 | 373-382 | — | — |
+| [Status](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L388-L393) | 6 | 388-393 | — | — |
+| [Sub-commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L399-L417) | 19 | 399-412, 414-417 | 413 | — |
+| [Submodules](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L423-L431) | 9 | 423-431 | — | — |
+| [Tags](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L437-L449) | 13 | 437-449 | — | — |
+| [Worktrees](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L455-L460) | 6 | 455-460 | — | — |
+| **Total** | 342 | 312 | 30 | 0 |
+
+## Local behavior and evidence
+
+### Moving around the application
+
+**Global keybindings.** Recent repositories, scroll, diff context, refresh, cancel,
+command search, quit and three screen modes are available. `Alt+L` opens log options.
+`m` opens operation controls except where a local binding takes priority. `:` reviews a
+shell command, outside undo. Suspend needs terminal support. Edit config and restart to
+reload. Push and pull cover one branch at a time. `(` and `)` adjust rename detection.
+`Alt+V` compares revisions and `R` reverses the pair inside the comparison. Patch,
+filter, changed-file search and read-only whitespace options vary by view. Session
+checkpoints cannot rewind earlier sessions. Whole-file, hunk and line staging usually
+capture just the index. Cycle numbered, compact and visible-whitespace diffs with the vertical
+bar and backslash keys. See [renderer tests](../tests/test_diff_options.py).
+
+Code [app](../src/lazysnake/ui/app.py), [actions/application](../src/lazysnake/ui/actions/application.py),
+[actions/remote](../src/lazysnake/ui/actions/remote.py),
+[actions/commits](../src/lazysnake/ui/actions/commits.py),
+[actions/history](../src/lazysnake/ui/actions/history.py) · Tests [index undo](../tests/test_index_undo.py),
+[jump history](../tests/test_jump_history.py), [application actions](../tests/test_application_actions.py),
+[streaming](../tests/test_streaming.py), [sequencer](../tests/test_sequencer.py),
+[snapshot undo](../tests/test_snapshot_undo.py), [navigation](../tests/test_navigation.py),
+[diff options](../tests/test_diff_options.py)
+
+**List panel navigation.** Paged lists handle both page directions, Home and End. Range
+marks and filtering vary by panel. `H` and `L` pan all five sidebar lists by ten
+cells, including wide filenames and two-line commit rows. Auxiliary dialogs keep
+their own navigation. See [terminal cell tests](../tests/test_startup.py).
+Files supports `v` and
+Shift+arrows. Number keys choose panels. `{` and `}` cycle related lists in three
+groups. Files groups worktrees and submodules, Branches groups remotes and tags, and
+Commits groups the reflog.
+
+Code [paged](../src/lazysnake/ui/paged.py), [panels](../src/lazysnake/ui/panels.py),
+[app](../src/lazysnake/ui/app.py) · Tests [navigation](../tests/test_navigation.py),
+[batch files](../tests/test_batch_files.py), [list tabs](../tests/test_list_tabs.py)
+
+**Status.** Press `0` for repository details, then `0` to focus the preview.
+`a` and `A` cycle branch scope. `Enter` opens recent repositories, `e` edits
+configuration and `u` explicitly checks the latest GitHub release.
+[Status tests](../tests/test_status_actions.py) substitute a local release response.
+
+Code [panels](../src/lazysnake/ui/panels.py), [actions/worktree](../src/lazysnake/ui/actions/worktree.py),
+[actions/application](../src/lazysnake/ui/actions/application.py) · Tests
+[application actions](../tests/test_application_actions.py),
+[worktrees and remotes](../tests/test_worktrees_and_remotes.py)
+
+**Menu.** Open the actions menu with ?, type to filter, confirm with Enter and cancel
+with Esc.
+
+Code [commands](../src/lazysnake/ui/commands.py) · Tests [navigation](../tests/test_navigation.py)
+
+**Confirmation panel.** Press `y` or choose Confirm. Esc or `n` cancels. Enter activates
+the focused button, which defaults to Cancel. Ctrl+O copies the prompt.
+
+Code [modals](../src/lazysnake/ui/modals.py) · Tests
+[application actions](../tests/test_application_actions.py), [navigation](../tests/test_navigation.py),
+[partial discard](../tests/test_partial_discard.py)
+
+**Input prompt.** Enter submits a one-line value. Esc cancels without applying an edit.
+
+Code [modals](../src/lazysnake/ui/modals.py) · Tests [grep staging](../tests/test_grep_staging.py)
+
+### Working with files
+
+**Files.** Stage and discard, commit, amend, edit, fetch, search, fold folders and run a
+configured diff tool. `Alt+F` filters by status. `a` stages only visible paths when
+filtered. `y` copies paths and `i` edits `.gitignore`. `Ctrl+O` adds names, absolute paths
+and selected or repository-wide diffs. `I` also offers local exclusion across worktrees.
+`Alt+S` offers five stash modes including unstaged tracked edits without moving HEAD.
+Diff copying and unstaged-only stash reject patches over 8 MiB.
+See [Files menu tests](../tests/test_file_menus.py).
+Alt+Left and Alt+Right revisit selections by path. In Files and Diff, `C`
+opens a temporary message in the Git editor, `Alt+H` reviews a commit that skips
+pre-commit and commit-msg hooks, and `Alt+X` suggests fixup targets from staged lines or
+recent path history. `g` and `Alt+R` review reset to upstream and HEAD. `O`
+requests a browser for a local file URI. The platform file association may differ.
+
+Code [actions/files](../src/lazysnake/ui/actions/files.py), [panels](../src/lazysnake/ui/panels.py),
+[commit flow](../src/lazysnake/ui/commit_flow.py) · Tests [diff tools](../tests/test_diff_tools.py),
+[jump history](../tests/test_jump_history.py), [file tree](../tests/test_file_tree.py),
+[batch files](../tests/test_batch_files.py), [partial discard](../tests/test_partial_discard.py),
+[commit flow](../tests/test_commit_flow.py)
+
+**Main panel (normal).** Tab changes side, `v` marks ranges, Space acts on a hunk, `l`
+acts on a logical line and `d` discards. `Ctrl+F` picks a file, `g` jumps to a line and
+`M` finds a similar changed line on the other side. `B` inspects the origin of a deleted,
+context or replacement line. For a range it chooses the newest committer timestamp.
+It compares character pairs within a replacement block and considers all removed
+lines if no close match exists or the selection needs over 4,096 comparisons.
+`Alt+Left` returns from the highlighted commit line. `Alt+Right` revisits it from
+the same selection until the patch or HEAD changes. This covers one return trip.
+Copy lines, search or commit. `e` edits eligible unstaged hunks inside
+the app. `E` edits the working file externally. Whitespace filtering is read-only.
+Whole-file context falls back on oversized input. Sidebar jumps use panel selections.
+The three commit alternatives under Files work here too. `Alt+O` links verified HEAD
+lines. `a` switches persistent hunk/line mode for Space and discard. `u` displays
+the HEAD message. Hover-following popups and PR line anchors remain incomplete.
+
+Code [panels](../src/lazysnake/ui/panels.py), [actions/files](../src/lazysnake/ui/actions/files.py),
+[diff tools](../src/lazysnake/ui/diff_tools.py), [patch editor](../src/lazysnake/ui/patch_editor.py),
+[commit flow](../src/lazysnake/ui/commit_flow.py), [host links](../src/lazysnake/ui/host_links.py) · Tests
+[diff tools](../tests/test_diff_tools.py), [interaction](../tests/test_interaction.py),
+[line selection](../tests/test_line_selection.py), [partial discard](../tests/test_partial_discard.py),
+[patch editor](../tests/test_patch_editor.py), [commit flow](../tests/test_commit_flow.py)
+
+**Secondary.** One diff widget handles staged and unstaged changes. Tab preserves the
+path when both sides exist. Only one side is visible at a time. See the main diff for
+shared limits and missing operations.
+
+Code [panels](../src/lazysnake/ui/panels.py) · Tests [diff tools](../tests/test_diff_tools.py),
+[interaction](../tests/test_interaction.py), [partial discard](../tests/test_partial_discard.py),
+[line selection](../tests/test_line_selection.py), [commit flow](../tests/test_commit_flow.py)
+
+**Main panel (merging).** Step between conflict blocks, files and sides. Resolve either
+or both sides, undo or redo a choice, preview, edit externally and stage. `i` locates
+origins when the selected side matches a unique block and its commit can be verified.
+Alt+Left and Alt+Right revisit blocks. `O` opens the working file URI, with the
+same limitations as Files. Selecting exact originating lines remains incomplete.
+
+Code [conflicts](../src/lazysnake/ui/conflicts.py),
+[actions/conflicts](../src/lazysnake/ui/actions/conflicts.py),
+[row history](../src/lazysnake/ui/row_history.py) · Tests
+[conflict editor](../tests/test_conflict_editor.py), [snapshot undo](../tests/test_snapshot_undo.py)
+
+**Commit files.** Filter paths, fold folders, copy paths and patches or include selected
+files in a patch. `o` previews the historical file internally. `e` edits the current
+tracked file. `D` runs a configured diff tool. `r` restores an eligible clean or absent
+path without changing the index and uses the older version for deletions. In a single
+commit, `d` reviews removal of selected file changes and replays later commits.
+The focused diff is read-only
+at line level.
+
+Code [comparison](../src/lazysnake/ui/comparison.py),
+[actions/history](../src/lazysnake/ui/actions/history.py) · Tests
+[changed files](../tests/test_changed_files.py), [comparison](../tests/test_comparison.py),
+[commit selection](../tests/test_commit_selection.py)
+
+### Editing history
+
+**Commits.** The todo editor covers pick, edit, squash, fixup, reword and reorder for
+linear history. `f` creates a fixup and `Alt+F` folds a commit into its parent. Reset,
+bisect, tag and linked worktree actions use selected commits. Alt+Left and Alt+Right
+revisit panel selections. `l` changes graph scope and filters with fewer display
+options. `y` marks individual picks, `Alt+Y` selects commits unique to this branch, `c`
+reviews and `x` clears. `Alt+M` moves a linear suffix to a new branch. The move checks
+local remote-tracking refs without fetching. Use `Ctrl+B` to replay onto a local
+branch or leave the base blank to stack. `Ctrl+G` toggles between the selected
+suffix and all unpublished work. A conflict leaves the source tip in place.
+See [move tests](../tests/test_move_base.py). The
+inspector copies hashes, metadata and complete patches including binary changes.
+`Alt+D` reviews the configured difftool. Messages do not follow selection.
+`Alt+O` links a commit. PR search uses
+a branch or request number and cannot resolve an arbitrary selected commit.
+`Alt+C` folds a commit into its parent and keeps the child message. `Alt+B`
+marks the base for the next branch rebase. `Alt+E` opens a reviewed editor and
+returns the message for approval before rewriting history. `Alt+A` sets or resets
+the author or adds a co-author on linear history. See
+[replacement tests](../tests/test_replacement.py), [history workflow tests](../tests/test_status_actions.py)
+and [commit flow tests](../tests/test_commit_flow.py).
+
+Code [actions/commits](../src/lazysnake/ui/actions/commits.py),
+[commit tools](../src/lazysnake/ui/commit_tools.py), [modals](../src/lazysnake/ui/modals.py),
+[host links](../src/lazysnake/ui/host_links.py) · Tests [commit tools](../tests/test_commit_tools.py),
+[history actions](../tests/test_history_actions.py), [rebase editor](../tests/test_rebase_editor.py),
+[patch mode](../tests/test_patch_mode.py), [bisect view](../tests/test_bisect_view.py)
+
+**Commit message.** The commit inspector supports full messages up to 1 MiB. Esc, Enter
+or `u` returns. Scroll with `j`/`k` and `H`/`L`.
+
+Code [commit tools](../src/lazysnake/ui/commit_tools.py) · Tests
+[commit tools](../tests/test_commit_tools.py)
+
+**Commit summary.** The message editor saves the subject and body together with F2 or
+Ctrl+S. Esc cancels. Enter inserts a newline.
+
+Code [modals](../src/lazysnake/ui/modals.py) · Tests [launch](../tests/test_launch.py)
+
+**Reflog.** `Ctrl+E` opens HEAD movements. Search, inspect a patch or log, recover a
+branch, check out, create a worktree, bisect or reset. `C` marks a pick, `Ctrl+A`
+selects the current branch, `c` reviews picks and `x` clears them. Copy SHA, action or
+selected details. `D` opens the configured diff tool. `M` moves a linear suffix of the
+current branch, subject to the Commits limits. `Alt+O` opens links for the selected
+commit.
+
+Code [history](../src/lazysnake/ui/history.py), [host links](../src/lazysnake/ui/host_links.py) · Tests
+[reflog](../tests/test_reflog.py)
+
+**Sub-commits.** Use `h` on a branch or tag. The secondary log supports filtering,
+files, patches, message inspection, SHA copy, cherry-pick marks, branching, linked
+worktrees, reset, detached checkout and bisect. Alt+Left and Alt+Right revisit rows.
+`Alt+M` moves a linear suffix on the current branch. `Ctrl+R` clears picks and
+`Ctrl+A` marks the branch. `Alt+O` shows commit links. `Ctrl+T` requests difftool.
+
+Code [branch](../src/lazysnake/ui/branch.py), [actions/branch](../src/lazysnake/ui/actions/branch.py),
+[host links](../src/lazysnake/ui/host_links.py) · Tests
+[branch workflows](../tests/test_branch_workflows.py), [refs](../tests/test_refs.py)
+
+### Working with refs and repositories
+
+**Local branches.** Switch by row, name or previous branch, create, rename, delete,
+rebase, merge, fast-forward, filter, sort, browse history, tag, create a worktree, reset
+or bisect. `F` reviews a forced local checkout that discards tracked edits. `v` toggles
+an extra ref in the graph. `Alt+U` sets or clears tracking. Within that menu
+`r` resets the selection to its upstream and `f` advances it. A divergent
+advance needs the old local tip in the upstream reflog. Inactive branches
+use a guarded ref update and cannot be checked out in another worktree.
+See [upstream tests](../tests/test_upstream.py). `Alt+F` starts or finishes
+local Git Flow branches and keeps the source branch. `Alt+M` moves unpublished work with
+the limits described under Commits. `Alt+O` searches by branch or opens a numbered
+request. Edit source, base and title before opening an unsent creation form. `y` in the
+links menu copies the chosen URL. Browser actions support eligible github.com and
+gitlab.com remotes. Submission and live status stay with the host.
+
+Code [actions/branch](../src/lazysnake/ui/actions/branch.py), [branch](../src/lazysnake/ui/branch.py),
+[actions/remote](../src/lazysnake/ui/actions/remote.py), [actions/flow](../src/lazysnake/ui/actions/flow.py),
+[host links](../src/lazysnake/ui/host_links.py) · Tests [git flow](../tests/test_git_flow.py),
+[branch workflows](../tests/test_branch_workflows.py), [ref workflows](../tests/test_ref_workflows.py),
+[remote](../tests/test_remote.py), [remote manager](../tests/test_remote_manager.py),
+[refs](../tests/test_refs.py), [commit tools](../tests/test_commit_tools.py)
+
+**Remote branches.** Track, branch, create worktrees, merge, rebase, filter, sort,
+inspect history, bisect, reset, set upstream, compare externally or request deletion
+with a lease. `v` toggles a ref in the graph.
+
+Code [actions/branch](../src/lazysnake/ui/actions/branch.py), [branch](../src/lazysnake/ui/branch.py) · Tests
+[branch workflows](../tests/test_branch_workflows.py), [ref workflows](../tests/test_ref_workflows.py),
+[worktrees and remotes](../tests/test_worktrees_and_remotes.py), [refs](../tests/test_refs.py),
+[remote manager](../tests/test_remote_manager.py), [commit tools](../tests/test_commit_tools.py)
+
+**Remotes.** Copy or filter remote names, show their branches, add and remove remotes or
+fetch just one. `r` renames a local remote and `e` edits a single fetch URL.
+`F` adds a local remote for an
+existing fork on a supported host.
+
+Code [remotes](../src/lazysnake/ui/remotes.py), [actions/remote](../src/lazysnake/ui/actions/remote.py) ·
+Tests [ref workflows](../tests/test_ref_workflows.py), [remote manager](../tests/test_remote_manager.py)
+
+**Tags.** Copy, check out, create, delete, push, filter, create worktrees, bisect,
+reset, open a diff tool and browse commits. `v` adds or removes that tag from the graph.
+
+Code [actions/tags](../src/lazysnake/ui/actions/tags.py),
+[actions/commits](../src/lazysnake/ui/actions/commits.py) · Tests
+[ref workflows](../tests/test_ref_workflows.py), [tags](../tests/test_tags.py),
+[refs](../tests/test_refs.py), [commit tools](../tests/test_commit_tools.py)
+
+**Stash.** Copy a stash ref, apply, pop, drop, branch, create a linked worktree, filter
+or inspect the tracked and untracked trees. The branch and worktree routes restore the
+index and keep the stash. `N` instead creates a branch with one commit at the
+original base, including the stash's untracked and ignored files.
+`r` renames a stash using a locked file-backed reflog up to 8 MiB. Reftable
+repositories are unsupported for rename. See [rename tests](../tests/test_stash_rename.py).
+
+Code [actions/stash](../src/lazysnake/ui/actions/stash.py), [stash files](../src/lazysnake/ui/stash_files.py)
+· Tests [ref workflows](../tests/test_ref_workflows.py), [stash options](../tests/test_stash_options.py),
+[batch files](../tests/test_batch_files.py)
+
+**Submodules.** Open, add, remove, filter or change the URL. `d` deinitializes, `D`
+stages removal, `i` combines initialization and update of one module, and `u` updates
+all recursively. `I` registers just the selected module without fetching. `Ctrl+O`
+copies the configured name and `y` copies its path. `b` reviews initialization,
+update, recursive initialization and update, or deinitialization across all modules.
+Bulk deinitialization refuses dirty checkouts and does not use force. Submodule
+configuration and checkouts are outside undo.
+
+Code [actions/worktree](../src/lazysnake/ui/actions/worktree.py), [modals](../src/lazysnake/ui/modals.py) ·
+Tests [ref workflows](../tests/test_ref_workflows.py), [submodules](../tests/test_submodules.py)
+
+**Worktrees.** Use `W` to add, switch, remove, filter or open the directory in an
+editor. `Ctrl+O` copies the directory name and `y` its full path. Removing an external
+worktree is outside session undo.
+
+Code [actions/worktree](../src/lazysnake/ui/actions/worktree.py), [modals](../src/lazysnake/ui/modals.py) ·
+Tests [ref workflows](../tests/test_ref_workflows.py),
+[worktrees and remotes](../tests/test_worktrees_and_remotes.py)
+
+## Updating the inventory
+
+When a workflow changes, move its upstream line numbers between columns,
+update the evidence and rerun the relevant tests. Check both paths for a
+mutation. Verify the resulting Git state on success, then change the target
+between selection and confirmation and verify that unrelated data survives.
+For a new upstream version, rebuild the line ranges before comparing totals.
+
+From the repository root, the check below verifies row accounting without a
+network request. It checks for duplicates, gaps and stale totals. It cannot
+establish functional equivalence.
+
+```sh
+uv run --no-sync python - <<'PY'
+import re
+from pathlib import Path
+
+def numbers(cell):
+    for part in cell.split(","):
+        if part.strip() != "—":
+            first, _, last = part.strip().partition("-")
+            yield from range(int(first), int(last or first) + 1)
+
+totals = [0, 0, 0, 0]
+sections = 0
+covered = set()
+recorded = None
+for row in Path("docs/parity.md").read_text(encoding="utf-8").splitlines():
+    if row.startswith("| **Total**"):
+        assert recorded is None
+        recorded = [int(n) for n in row.split("|")[2:-1]]
+    elif row.startswith("| ["):
+        label, count, *cells = (part.strip() for part in row.split("|")[1:-1])
+        first, last = map(int, re.search(r"#L(\d+)-L(\d+)", label).groups())
+        groups = [list(numbers(cell)) for cell in cells]
+        assert len(groups) == 3 and int(count) == last - first + 1
+        assert sorted(n for group in groups for n in group) == list(range(first, last + 1)), label
+        assert covered.isdisjoint(range(first, last + 1))
+        covered.update(range(first, last + 1))
+        sections += 1
+        totals[0] += int(count)
+        for i, group in enumerate(groups, 1):
+            totals[i] += len(group)
+assert recorded == totals and sections == 23 and len(covered) == 342
+print("Rows, mapped, limited, open", *totals)
+PY
+```
+
+## Comparing speed
+
+Record both program versions, OS, Python and Git versions, fixture, terminal
+size, sample count and units. Keep the source package and zipapp results
+separate. [Run the comparisons](../README.md#development) on the same machine
+with the same Git executable.
+
+- [Terminal](../scripts/compare_lazygit.py) compares clients on POSIX. The
+  default uses separate 500-commit repositories in 125×42 terminals. Each
+  client gets six startups and 18 stage/unstage pairs in alternating session
+  order. Startup ends when the changed line reaches the terminal. Each Space
+  timing ends at the index change. File content checks run outside the timer.
+  Add `--navigation` to compare j/k through the changed text of each new
+  preview. Both clients start on the first file in a flat two-file list.
+  Use `--navigation --long-diff` to alternate between a one-line change and
+  an 81-line insertion. Keep the next and previous samples separate.
+- [Headless](../scripts/benchmark_actions.py) measures LazySnake after imports.
+  Staging and forced refresh timings include the subsequent Textual paint.
+  Use these to investigate UI latency separately from the terminal results.
+- [Endurance](../scripts/check_endurance.py) checks repeated edits and actions,
+  repository integrity, an unchanged HEAD and absence of a leaked index lock.
+
+These checks leave other workflows, repository sizes, operating systems and
+latency under sustained input to be measured separately.

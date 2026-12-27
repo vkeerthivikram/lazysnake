@@ -15,10 +15,11 @@ from textual import work
 from textual.app import ScreenStackError
 from textual.widgets import ListView
 
-from lazysnake.git.diff import parse_diff
+from lazysnake.git.diff import FileDiff, parse_diff
+from lazysnake.git.history import recent_origin
 from lazysnake.git.log import FORMAT as LOG_FORMAT
 from lazysnake.git.log import parse_log
-from lazysnake.git.runner import GitError
+from lazysnake.git.runner import Git, GitError
 from lazysnake.ui.diff_render import (
     MAX_RENDER_LINES,
     render_branch_view,
@@ -29,6 +30,7 @@ from lazysnake.ui.diff_render import (
     render_tag_view,
     render_untracked,
 )
+from lazysnake.ui.file_tree import FILTERS
 from lazysnake.ui.panels import MAX_DIFF_ROWS
 
 MAX_DIFF_OUTPUT_BYTES = 8 * 1024 * 1024
@@ -39,7 +41,7 @@ if TYPE_CHECKING:
 
     from textual.widget import Widget
 
-    from lazysnake.git.runner import Git
+    from lazysnake.git.models import RepoSnapshot
     from lazysnake.ui.panels import (
         BranchesPanel,
         CommitsPanel,
@@ -51,14 +53,62 @@ if TYPE_CHECKING:
     )
 
 
+def file_stamp(git: Git, path: str) -> tuple[str, int, int, int, int] | None:
+    try:
+        stat = (git.repo_root / path).lstat()
+    except OSError:
+        return None
+    return path, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino
+
+
+async def read_file_diff(git: Git, path: str, staged: bool, context: int) -> list[FileDiff]:
+    """Never display a patch cut short by an in-place save during git diff."""
+    if staged:
+        return await _read_patch(git, path, staged, context)
+    for _ in range(2):
+        before = file_stamp(git, path)
+        result = await _read_patch(git, path, staged, context)
+        if before == file_stamp(git, path):
+            return result
+    raise GitError(["diff"], 1, "", "File is changing. Refresh after saving.")
+
+
+async def _read_patch(
+    git: Git, path: str, staged: bool, context: int, *, ignore_space: bool = False
+) -> list[FileDiff]:
+    """Read a patch we can apply, independent of user display preferences."""
+    raw, truncated = await git.run(
+        "diff",
+        # The patch is compared again after making the undo checkpoint.
+        # Abbreviations can change as objects are added, even if both
+        # blobs are identical. Compare the full object names instead.
+        "--full-index",
+        "--no-color",
+        "--no-textconv",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        *(["--ignore-all-space"] if ignore_space else []),
+        f"-U{context}",
+        *(["--cached"] if staged else []),
+        "--",
+        f":(literal){path}",
+        max_output_bytes=MAX_DIFF_OUTPUT_BYTES,
+    )
+    return parse_diff(raw, max_rows=MAX_DIFF_ROWS, max_files=1, truncated=truncated)
+
+
 class MainViewMixin:
     """Renders the main pane for the current panel selection."""
+
+    _normal_context = 3
 
     if TYPE_CHECKING:
         # App-provided state and infrastructure; app.py is the owner.
         git: Git
         main_source: str
         diff_context: int
+        renderer: str
         focused: Widget | None
         diff_view: DiffView
         main_view: MainView
@@ -68,13 +118,19 @@ class MainViewMixin:
         stash_panel: StashPanel
         tags_panel: TagsPanel
         notify: Callable[..., Any]
+        push_screen: Callable[..., Any]
+        snapshot: RepoSnapshot
+        _remember_location: Callable[[str], None]
 
     @work(exclusive=True, group="diff")
-    async def refresh_main(self) -> None:
+    async def refresh_main(self, *, navigating: bool = False) -> None:
         """Render the main view for the current panel selection."""
-        use_diff_view = self.main_source == "files"
-        self.diff_view.display = use_diff_view
-        self.main_view.display = not use_diff_view
+        if navigating and self.main_source == "files" and self.diff_view.current_fd:
+            await self._navigate_files()
+            return
+        if self.main_source != "files":
+            self.diff_view.display = False
+            self.main_view.display = True
         handler = {
             "files": self._main_files,
             "branches": self._main_branches,
@@ -84,37 +140,57 @@ class MainViewMixin:
         }[self.main_source]
         await handler()
 
+    async def _navigate_files(self) -> None:
+        """Paint the cursor with a fast diff, but never hold it for a slow read."""
+        fetch = asyncio.create_task(self._main_files())
+        try:
+            try:
+                with self.diff_view.app.batch_update():
+                    await asyncio.wait([fetch], timeout=0.006)
+            finally:
+                # A screen timer that fired during the batch may have paused.
+                self.diff_view.refresh()
+            await fetch
+        finally:
+            # asyncio.wait doesn't cancel its children on supersession.
+            if not fetch.done():
+                fetch.cancel()
+                await asyncio.gather(fetch, return_exceptions=True)
+
+    def _show_message(self, message: str) -> None:
+        self.diff_view.invalidate()
+        self.diff_view.display = False
+        self.main_view.display = True
+        self.main_view.show(render_message(message))
+
     async def _main_files(self) -> None:
         item = self.files_panel.selected_item
         if item is None:
-            self.main_view.display = True
-            self.diff_view.display = False
-            self.main_view.show(render_message("Nothing selected — stage something."))
+            if folder := self.files_panel.selected_directory:
+                action = "expand" if folder.collapsed else "collapse"
+                self._show_message(f"{folder.path}/\n\nEnter to {action} this folder.")
+            elif self.files_panel.rows == ["(no matches)"]:
+                hint = (
+                    "Clear the status filter or change the search."
+                    if self.files_panel.status_filter != FILTERS[0]
+                    else "Press / and clear the search."
+                )
+                self._show_message("No files match this filter. " + hint)
+            else:
+                self._show_message("Working tree clean. Press ? for actions or 3 for history.")
             return
-        entry, staged_view = item.entry, item.staged_view
-        context_flag = f"-U{self.diff_context}"
+        entry, staged = item.entry, item.staged_view
+        current = self.diff_view.current_fd
+        if current is not None and (current.path != entry.path or self.diff_view.reverse != staged):
+            self.diff_view.invalidate(keep_rows=True)
         try:
             if entry.unmerged:
-                raw, was_truncated = await self.git.run(
-                    "diff",
-                    "--no-color",
-                    context_flag,
-                    "--",
-                    entry.path,
-                    max_output_bytes=MAX_DIFF_OUTPUT_BYTES,
-                )
-                self.diff_view.display = False
-                self.main_view.display = True
-                self.main_view.show(
-                    render_file_diffs(
-                        parse_diff(
-                            raw,
-                            max_rows=MAX_RENDER_LINES,
-                            max_files=MAX_RENDER_LINES,
-                            truncated=was_truncated,
-                        ),
-                        note="conflicted file (resolution UI lands in phase 5)",
-                    )
+                self._show_message(
+                    f"Conflict in {entry.path}\n\n"
+                    "Enter  Review each block and preview the resolution\n"
+                    "o      Keep our file\n"
+                    "t      Keep their file\n"
+                    "b      Keep both sides of every conflict"
                 )
             elif entry.untracked:
                 try:
@@ -123,49 +199,35 @@ class MainViewMixin:
                     )
                 except OSError:
                     content, total_lines = ["(unreadable or binary)"], 1
+                self.diff_view.invalidate()
                 self.diff_view.display = False
                 self.main_view.display = True
                 self.main_view.show(render_untracked(entry.path, content, total_lines=total_lines))
             else:
-                if staged_view:
-                    raw, was_truncated = await self.git.run(
-                        "diff",
-                        "--no-color",
-                        "--cached",
-                        context_flag,
-                        "--",
-                        entry.path,
-                        max_output_bytes=MAX_DIFF_OUTPUT_BYTES,
-                    )
-                    note = "staged changes — space unstages"
-                else:
-                    raw, was_truncated = await self.git.run(
-                        "diff",
-                        "--no-color",
-                        context_flag,
-                        "--",
-                        entry.path,
-                        max_output_bytes=MAX_DIFF_OUTPUT_BYTES,
-                    )
-                    note = None
-                files = parse_diff(
-                    raw,
-                    max_rows=MAX_DIFF_ROWS,
-                    max_files=1,
-                    truncated=was_truncated,
-                )
+                files = await read_file_diff(self.git, entry.path, staged, self.diff_context)
+                if self.diff_context == MAX_DIFF_ROWS and (
+                    not files
+                    or files[0].truncated
+                    or sum(len(h.lines) + 1 for h in files[0].hunks) > MAX_DIFF_ROWS
+                ):
+                    # Never substitute an incomplete whole-file diff for an
+                    # actionable patch. Restore the last normal context.
+                    self.diff_context = self._normal_context
+                    self.notify("Whole file exceeds preview limits. Showing normal context.")
+                    files = await read_file_diff(self.git, entry.path, staged, self.diff_context)
                 if files and files[0].hunks:
                     self.main_view.display = False
                     self.diff_view.display = True
-                    self.diff_view.set_diff(files[0], reverse=staged_view, note=note)
+                    self.diff_view.set_diff(files[0], reverse=staged)
                 else:
+                    self.diff_view.invalidate()
                     self.diff_view.display = False
                     self.main_view.display = True
                     self.main_view.show(
                         render_file_diffs(files, note="no hunks (rename/mode/binary change)")
                     )
         except GitError as err:
-            self.main_view.show(render_message(f"diff failed: {err}"))
+            self._show_message(f"diff failed: {err}")
 
     async def _main_branches(self) -> None:
         item = self.branches_panel.selected_item
@@ -175,7 +237,7 @@ class MainViewMixin:
         branch = item.branch
         try:
             data = await self.git.run(
-                "log", f"--pretty=format:{LOG_FORMAT}", "-n", "30", branch.name
+                "log", f"--pretty=format:{LOG_FORMAT}", "-n", "30", branch.sha
             )
             self.main_view.show(render_branch_view(branch, parse_log(data)))
         except GitError as err:
@@ -191,10 +253,15 @@ class MainViewMixin:
             raw, was_truncated = await self.git.run(
                 "show",
                 "--no-color",
-                "--pretty=format:",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--pretty=format:%B%x00",
                 commit.sha,
                 max_output_bytes=MAX_DIFF_OUTPUT_BYTES,
             )
+            message, separator, raw = raw.partition("\0")
+            if not separator or len(message) > 8192:
+                message = message[:8192] + "\n… message truncated"
             self.main_view.show(
                 render_commit(
                     commit,
@@ -204,6 +271,8 @@ class MainViewMixin:
                         max_files=MAX_RENDER_LINES,
                         truncated=was_truncated,
                     ),
+                    message=message,
+                    renderer=self.renderer,
                 )
             )
         except GitError as err:
@@ -219,9 +288,10 @@ class MainViewMixin:
             raw, was_truncated = await self.git.run(
                 "stash",
                 "show",
+                "--include-untracked",
                 "--no-color",
                 "-p",
-                entry.name,
+                entry.sha,
                 max_output_bytes=MAX_DIFF_OUTPUT_BYTES,
             )
             self.main_view.show(
@@ -233,6 +303,7 @@ class MainViewMixin:
                         max_files=MAX_RENDER_LINES,
                         truncated=was_truncated,
                     ),
+                    renderer=self.renderer,
                 )
             )
         except GitError as err:
@@ -259,7 +330,7 @@ class MainViewMixin:
             # Teardown window: the screen stack is gone but queued
             # highlight events still arrive. Nothing to follow then.
             return
-        if event.list_view is not focused or event.item is None:
+        if event.list_view is not focused:
             return
         sources = {
             id(self.files_panel): "files",
@@ -269,16 +340,94 @@ class MainViewMixin:
             id(self.tags_panel): "tags",
         }
         source = sources.get(id(event.list_view))
-        if source is not None:
+        # Clearing a list emits a transient empty highlight. It may clear
+        # its own preview (e.g. no filter matches), never take over another.
+        if source is not None and (event.item is not None or source == self.main_source):
             self.main_source = source
+            self._remember_location(source)
             self.refresh_main()
 
+    def toggle_full_context(self) -> None:
+        if self.diff_context == MAX_DIFF_ROWS:
+            self.diff_context = self._normal_context
+        else:
+            self._normal_context = self.diff_context
+            self.diff_context = MAX_DIFF_ROWS
+        self.refresh_main()
+
+    @work(exclusive=True, group="diff-review")
+    async def preview_without_whitespace(self, path: str, staged: bool) -> None:
+        from lazysnake.ui.diff_tools import WhitespacePreview
+
+        try:
+            files = await _read_patch(self.git, path, staged, self.diff_context, ignore_space=True)
+        except GitError as err:
+            self.notify(str(err), severity="warning")
+            return
+        item = self.files_panel.selected_item
+        if item and item.key == (path, staged) and self.diff_view.has_focus:
+            self.push_screen(WhitespacePreview(files, staged))
+
+    @work(exclusive=True, group="diff-review")
+    async def diff_line_origin(
+        self, fd: FileDiff, staged: bool, selected: dict[int, str], cursor: int, anchor: int | None
+    ) -> None:
+        """Map the original side of the selected patch back to the reviewed HEAD."""
+        from lazysnake.ui.diff_tools import head_line
+
+        tip = self.snapshot.oid
+        if not tip:
+            self.notify("There are no commits to inspect.")
+            return
+        try:
+            path = fd.old_path
+            if not staged:
+                # An unstaged diff uses index coordinates. Earlier staged
+                # insertions and deletions shift the corresponding HEAD line.
+                index = await read_file_diff(self.git, fd.path, True, 3)
+                if index:
+                    path = index[0].old_path
+                    selected = {
+                        origin: content
+                        for number, content in selected.items()
+                        if (origin := head_line(number, index[0])) is not None
+                    }
+                    if not selected:
+                        self.notify("No committed line in the available index diff.")
+                        return
+            entry = await recent_origin(self.git, path, tip, selected)
+            if entry is None:
+                self.notify("Line history changed or was incomplete. Refresh and try again.")
+                return
+            if self.snapshot.oid != tip or await read_file_diff(
+                self.git, fd.path, staged, self.diff_context
+            ) != [fd]:
+                self.notify("Line changed. Refresh before checking its origin.", severity="warning")
+                return
+        except (GitError, ValueError) as err:
+            self.notify(str(err), severity="warning")
+            return
+        view = self.diff_view
+        if (
+            view.has_focus
+            and view.current_fd is fd
+            and view.reverse == staged
+            and view.position == cursor
+            and view.selection_anchor == anchor
+            and self.snapshot.oid == tip
+        ):
+            view.open_origin(tip, entry)
+
     def action_context_down(self) -> None:
+        if self.diff_context == MAX_DIFF_ROWS:
+            self.diff_context = self._normal_context
         self.diff_context = max(1, self.diff_context - 1)
         self.notify(f"Diff context: {self.diff_context}")
         self.refresh_main()
 
     def action_context_up(self) -> None:
+        if self.diff_context == MAX_DIFF_ROWS:
+            self.diff_context = self._normal_context
         self.diff_context = min(9, self.diff_context + 1)
         self.notify(f"Diff context: {self.diff_context}")
         self.refresh_main()
@@ -289,6 +438,10 @@ MAX_UNTRACKED_LINE_CHARS = 4096
 
 def _read_untracked_preview(path: Path) -> tuple[list[str], int]:
     """Retain bounded preview data while scanning for the exact file line count."""
+    if path.is_symlink():
+        return [f"→ {path.readlink()}"], 1
+    if not path.is_file():
+        return ["(not a regular file)"], 1
     lines: list[str] = []
     total = 0
     with path.open("r", errors="replace") as stream:

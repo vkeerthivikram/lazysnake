@@ -48,6 +48,99 @@ async def test_submodule_state_parse(repo, tmp_path: Path) -> None:
     repo.git("submodule", "update", "--init", "vendor/lib")
 
 
+async def test_broken_mapping_reports_error_in_manager(repo, eventually):
+    head = repo.git("rev-parse", "HEAD").strip()
+    repo.git("update-index", "--add", "--cacheinfo", f"160000,{head},unmapped")
+    app = LazysnakeApp(Git(repo.root))
+    errors = []
+    app._notify_error = lambda action, err: errors.append((action, err))
+    async with app.run_test() as pilot:
+        await pilot.press("U")
+        await eventually(lambda: errors)
+        assert errors[0][0] == "list submodules"
+        assert app.screen is app.default_screen
+
+
+async def test_bulk_and_selected_registration(repo, tmp_path_factory, eventually):
+    from lazysnake.ui.modals import BulkSubmodulesScreen, ConfirmScreen, SubmodulesScreen
+
+    source = tmp_path_factory.mktemp("origin") / "library"
+    _make_sub(source)
+    for name, path in [("alpha.lib", "vendor/one (local)"), ("beta", "vendor/two")]:
+        repo.git(
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--name",
+            name,
+            str(source),
+            path,
+        )
+    repo.commit_all("two libraries")
+    repo.git("submodule", "deinit", "--all")
+    app = LazysnakeApp(Git(repo.root))
+
+    def registered(name):
+        return repo.git("config", "--local", "--get", f"submodule.{name}.url", check=False).strip()
+
+    async with app.run_test() as pilot:
+
+        async def choose(key):
+            await pilot.press("U")
+            await eventually(lambda: isinstance(app.screen, SubmodulesScreen))
+            await pilot.press("b")
+            await eventually(lambda: isinstance(app.screen, BulkSubmodulesScreen))
+            await pilot.press(key)
+            await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+
+        await pilot.press("U")
+        await eventually(lambda: isinstance(app.screen, SubmodulesScreen))
+        assert [sub.name for sub in app.screen.subs] == ["alpha.lib", "beta"]
+        await pilot.press("/", *"alpha", "enter")
+        await eventually(
+            lambda: isinstance(app.screen, SubmodulesScreen) and app.screen.view.has_focus
+        )
+        assert app.screen.view.selected.name == "alpha.lib"
+        await pilot.press("ctrl+o")
+        await eventually(lambda: app.clipboard == "alpha.lib")
+        await pilot.press("y")
+        await eventually(lambda: app.clipboard == "vendor/one (local)")
+        await pilot.press("I")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        await pilot.press("y")
+        await eventually(lambda: registered("alpha.lib"))
+        assert not registered("beta")
+        assert not (repo.root / "vendor/one (local)/lib.txt").exists()
+        await choose("i")
+        repo.git("config", "-f", ".gitmodules", "submodule.beta.url", "../different")
+        await pilot.press("y")
+        await eventually(lambda: not app.workers)
+        assert not registered("beta")
+        repo.git("restore", ".gitmodules")
+        await choose("i")
+        await pilot.press("y")
+        await eventually(lambda: registered("beta"))
+        assert not (repo.root / "vendor/two/lib.txt").exists()
+        await choose("u")
+        await pilot.press("y")
+        await eventually(lambda: (repo.root / "vendor/two/lib.txt").exists())
+        await choose("d")
+        dirty = repo.write("vendor/two/lib.txt", "late edit\n")
+        await pilot.press("y")
+        await eventually(lambda: not app.workers)
+        assert dirty.read_text() == "late edit\n"
+        assert (repo.root / "vendor/one (local)/lib.txt").exists()
+        repo.git("-C", "vendor/two", "restore", "lib.txt")
+        await choose("d")
+        await pilot.press("y")
+        await eventually(lambda: not (repo.root / "vendor/two/lib.txt").exists())
+        await choose("r")
+        await pilot.press("y")
+        await eventually(lambda: (repo.root / "vendor/two/lib.txt").exists())
+        assert not repo.git("status", "--porcelain")
+
+
 async def test_submodule_update_via_app(repo, tmp_path: Path) -> None:
     sub = tmp_path / "sublib"
     _make_sub(sub)

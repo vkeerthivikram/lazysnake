@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import asyncio
+import os
+import shutil
 import sys
 from pathlib import Path
 
 from lazysnake import __version__
-from lazysnake.config import load_config
-from lazysnake.git.runner import Git, GitError
-from lazysnake.keymap import Keymap, bind_keys
-from lazysnake.recent import record_recent
-from lazysnake.ui.app import LazysnakeApp
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -20,22 +16,48 @@ def main(argv: list[str] | None = None) -> int:
         prog="lazysnake",
         description="A lazygit-style TUI for git, in Python.",
     )
-    parser.add_argument("path", nargs="?", default=".", type=Path, help="repository path")
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument("path", nargs="?", type=Path, help="repository or subdirectory")
+    target.add_argument("-C", "--path", dest="directory", type=Path, help="run in this repository")
     parser.add_argument("--version", action="version", version=f"lazysnake {__version__}")
     args = parser.parse_args(argv)
-
-    try:
-        git = asyncio.run(Git.discover(args.path))
-    except GitError:
-        print(f"lazysnake: not a git repository: {args.path.resolve()}", file=sys.stderr)
+    path = (args.directory or args.path or Path.cwd()).expanduser()
+    if not path.is_dir():
+        print(f"lazysnake: not a directory: {path}", file=sys.stderr)
+        return 1
+    if not shutil.which("git"):
+        print("lazysnake: install Git and make sure git is on PATH.", file=sys.stderr)
         return 1
 
+    # Help, version and invalid paths should not import the terminal UI.
+    import asyncio
+
+    from lazysnake.git.runner import Git, GitError
+
+    try:
+        git = asyncio.run(Git.discover(path))
+    except (GitError, OSError) as exc:
+        print(f"lazysnake: cannot open {path.resolve()}: {exc}", file=sys.stderr)
+        return 1
+
+    from lazysnake.config import load_config
+    from lazysnake.recent import record_recent
+
+    # Textual reads this once on import. Its screen timer sleeps when idle,
+    # but a selection and the resulting Git diff may span multiple frames.
+    # Keep explicit user limits and don't pass our default to child tools.
+    default_fps = "TEXTUAL_FPS" not in os.environ
+    if default_fps:
+        os.environ["TEXTUAL_FPS"] = "180"
+    try:
+        from lazysnake.ui.app import LazysnakeApp
+    finally:
+        if default_fps:
+            os.environ.pop("TEXTUAL_FPS", None)
+
     config = load_config()
-    keymap = Keymap.with_overrides(config.key_overrides)
-    # Global keys are class-level; rebuild the app class with the user map.
-    app_cls = bind_keys(LazysnakeApp, "global", keymap)
     record_recent(git.repo_root)
-    app_cls(git, config=config, keymap=keymap).run()
+    LazysnakeApp(git, config=config).run()
     return 0
 
 

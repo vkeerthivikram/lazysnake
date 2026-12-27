@@ -5,6 +5,73 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Choose Files menu options for copying diffs, excluding files locally and stashing only unstaged edits.
+
+- Follow replacement and range origins with B and revisit them with Alt+Left and Alt+Right.
+- Pan sidebar lists with H and L and copy worktree and submodule names with Ctrl+O.
+- Register a submodule without fetching and review bulk submodule operations.
+
+- Edit authors and co-authors or remove selected changes from an earlier commit.
+- Copy full binary-capable patches and launch a reviewed commit diff tool.
+- Rename a stash in place with position-checked undo and redo.
+- Reset or advance a selected branch from its upstream and rename remotes.
+- Choose a local base when moving unpublished commits. Undo and redo check both tips.
+- Create a branch from a stash with the changes recorded as a single commit.
+- Status details, related lists, jump history, configurable diff views, pinned
+  revision comparisons, rename controls and persistent hunk or line selection.
+- Branch workflows, references and commit selections, conflict block history,
+  stash file inspection, provider links and reviewed command execution.
+- Atomic index checkpoints for whole-file staging with checks for intervening
+  Git changes, plus paired terminal navigation benchmarks.
+
+- A portable Python zipapp build with locked dependencies, a `-C` repository
+  option and startup diagnostics for missing Git and invalid directories.
+- Searchable actions, contextual shortcuts, compact layouts and list filters.
+- Multi-file staging and stashing, hunk navigation, single-hunk editing and line-range selection.
+  Search the working tree or index and act on a match from the results.
+- Commit file lists, branch and tag comparisons, file history, blame, a
+  tracked-file finder and reflog recovery branches.
+- Per-block conflict resolution, a bisect progress view, and controls for
+  continuing, skipping and aborting supported Git operations.
+- An optional file tree, find in diff, staged and unstaged side switching,
+  adjacent file navigation and discard by hunk or line range.
+- Apply files from a comparison, split HEAD by file, amend an older commit,
+  autosquash fixups and choose soft, mixed or hard reset.
+- Remote management, review links, staged-only and keep-index stashes,
+  applying with the index and creating a branch from a stash.
+
+### Changed
+
+- Use index-only undo for ordinary hunk and line staging so later file edits survive.
+
+- Draw visible diff rows directly and start the first file preview while history loads.
+- Record keyboard navigation before delayed highlights can lose a previous location.
+
+- Long lists mount one page at a time. Refresh reuses unchanged rows,
+  overlaps independent reads and detects further edits to a dirty file.
+- Interactive history edits validate the linear range and the planned
+  commits. The todo editor supports a full reword message and root commits.
+- Recheck reviewed changes before partial staging, conflict resolution,
+  stash mutations, ref deletion and bisect decisions. Undo also restores
+  bisect state and the branch of a paused rebase.
+- Commit dialogs accept F2 or Ctrl+S. Key overrides replace the old binding.
+- Cancelling a preview during process launch now waits for pipe setup
+  before cleaning up the child process.
+- Partial staging checks full Git object IDs so changing an abbreviation
+  cannot invalidate an otherwise identical diff.
+- Retry a working-tree preview if the file changed while Git read it, and
+  refuse to stage a selection if the reviewed diff has changed.
+- Clear submitted line ranges immediately so Esc returns to Files while
+  the sidebar refreshes.
+- Keep rapid keystrokes after Enter in the diff, and wait for children to
+  exit even when their preview is cancelled repeatedly.
+- Overlap independent checkpoint reads, list branches in one pass and
+  reuse unchanged history after staging and unstaging.
+
 ## [0.1.0] - 2026-09-29
 
 Initial release: a [lazygit](https://github.com/jesseduffield/lazygit)-style

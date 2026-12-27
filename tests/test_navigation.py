@@ -1,0 +1,229 @@
+"""Exercise keyboard routes and inspect the resulting real index."""
+
+from textual.widgets import Input
+
+from lazysnake.config import Config
+from lazysnake.git.runner import Git
+from lazysnake.ui.actions.views import read_file_diff
+from lazysnake.ui.app import LazysnakeApp
+from lazysnake.ui.commands import CommandScreen
+from lazysnake.ui.modals import InputScreen
+from lazysnake.ui.paged import PAGE_SIZE
+
+
+async def test_in_place_save_during_diff_retries_incomplete_preview(repo, monkeypatch):
+    original = "".join(f"line {i}\n" for i in range(2500))
+    repo.write("demo.txt", original)
+    repo.commit_all("large file")
+    complete = original.replace("line 125\n", "edit 0027 in progress\n")
+    repo.write("demo.txt", complete[:-12])
+    git = Git(repo.root)
+    run = git.run
+    reads = 0
+
+    async def finish_write(*args, **kwargs):
+        nonlocal reads
+        result = await run(*args, **kwargs)
+        if args[0] == "diff":
+            reads += 1
+            if reads == 1:
+                assert "-line 2499" in result[0]
+                repo.write("demo.txt", complete)
+        return result
+
+    monkeypatch.setattr(git, "run", finish_write)
+    (fd,) = await read_file_diff(git, "demo.txt", False, 3)
+    assert reads == 2
+    assert len(fd.hunks) == 1
+    assert "+edit 0027 in progress" in fd.to_patch()
+    assert "-line 2499" not in fd.to_patch()
+
+
+async def test_diff_identity_is_independent_of_hash_abbreviation(repo, eventually):
+    repo.write("README.md", "edited\n")
+    repo.git("config", "core.abbrev", "5")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.diff_view.current_fd is not None)
+        await pilot.press("enter")
+        assert app.diff_view.select_line(1)
+        # Abbreviations can lengthen when new objects enter the repository.
+        repo.git("config", "core.abbrev", "10")
+        await pilot.press("l")
+        await app.workers.wait_for_complete()
+        assert repo.git("show", ":README.md") == "edited\n"
+
+
+async def test_idle_refresh_picks_up_external_refs_without_resetting_cursor(repo, eventually):
+    repo.write("README.md", "initial\n" + "edit\n" * 100)
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.diff_view.current_fd is not None)
+        await pilot.press("enter", "end", "v")
+        last = app.diff_view.position
+        assert last > 90
+        item = app.files_panel.selected_item
+        repo.git("tag", "review")
+        repo.git("branch", "external")
+        app._refs_due = 0
+        await app.refresh_state(force=False).wait()
+        assert app.tags[0].name == "review"
+        assert "external" in {b.name for b in app.branches}
+        assert "tag: review" in app.commits[0].refs
+        assert app.files_panel.selected_item is item
+        assert app.diff_view.position == app.diff_view.selection_anchor == last
+        assert app._refs_due > 0
+
+
+async def test_untracked_preview_scroll_and_escape(repo, eventually):
+    repo.write("new", "hello\n" * 120)
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.main_view.max_scroll_y > 10)
+        await pilot.press("enter")
+        await eventually(lambda: app.focused is app.main_view)
+        assert "back to list" in str(app.shortcuts.content)
+        await pilot.press("j")
+        await eventually(lambda: app.main_view.scroll_y > 0)
+        await pilot.press("k")
+        await eventually(lambda: app.main_view.scroll_y == 0)
+        await pilot.press("escape")
+        await eventually(lambda: app.focused is app.files_panel)
+        assert "commit" in str(app.shortcuts.content)
+
+
+async def test_paged_file_navigation_and_filter_restore(repo, eventually):
+    for n in range(PAGE_SIZE * 2):
+        repo.write(f"src/{n:03}.py", "hello\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test(size=(80, 24)) as pilot:
+        panel = app.files_panel
+        await eventually(lambda: panel.selected_item is not None)
+        assert len(panel.children) == PAGE_SIZE
+        panel.index = PAGE_SIZE - 1
+        await pilot.press("j")
+        await eventually(lambda: panel.position == PAGE_SIZE)
+        assert panel.selected_item.entry.path == f"src/{PAGE_SIZE - 1:03}.py"
+        await pilot.press("k")
+        await eventually(lambda: panel.position == PAGE_SIZE - 1)
+        await pilot.press("end")
+        await eventually(lambda: panel.position == PAGE_SIZE * 2)
+        last = panel.selected_item
+        await app._refreshed()
+        assert panel.selected_item is last
+        await pilot.press("/")
+        await eventually(lambda: isinstance(app.screen, InputScreen))
+        await pilot.press("0", "0", "3", "enter")
+        await eventually(lambda: panel.selected_item.entry.path == "src/003.py")
+        await pilot.press("/", "escape")
+        await eventually(lambda: app.screen is app.default_screen)
+        assert app.files_filter == "003"
+        await pilot.press("/")
+        await eventually(lambda: isinstance(app.screen, InputScreen))
+        app.screen.query_one(Input).value = ""
+        await pilot.press("enter")
+        await eventually(lambda: app.files_filter is None and len(panel.children) == PAGE_SIZE)
+
+
+async def test_mark_range_across_page_and_reverse(repo, eventually):
+    added = [f"added {i}\n" for i in range(100)]
+    repo.write("README.md", "initial\n" + "".join(added))
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        diff = app.diff_view
+        await eventually(lambda: diff.current_fd is not None)
+        await pilot.press("enter")
+        await eventually(lambda: app.focused is diff)
+        # Row 0 is the hunk header, row 1 is the original context line.
+        start = PAGE_SIZE - 1
+        assert diff.select_line(start)
+        assert diff.position == PAGE_SIZE - 1
+        await pilot.press("v", "j", "j")
+        await eventually(lambda: sum(map(len, diff.selected_lines().values())) == 3)
+        assert diff.page_start == PAGE_SIZE
+        await pilot.press("space")
+        await eventually(lambda: app.snapshot.files[0].display == "MM")
+        assert diff.selection_anchor is None
+        assert repo.git("show", ":README.md") == "initial\n" + "".join(added[start - 2 : start + 1])
+        assert app.files_panel.selected_item.key == ("README.md", False)
+        await pilot.press("escape", "home")
+        await eventually(lambda: diff.reverse and diff.current_fd is not None)
+        await pilot.press("6")
+        assert diff.select_line(2)
+        await pilot.press("v", "j", "space")
+        await eventually(lambda: repo.git("show", ":README.md") == "initial\n" + added[start])
+        assert (repo.root / "README.md").read_text() == "initial\n" + "".join(added)
+
+
+async def test_searchable_actions_respect_remaps_and_confirmation(repo, eventually):
+    repo.write("README.md", "new content\n")
+    cfg = Config(key_overrides={"files": {"toggle_stage": "u"}, "global": {"commands": "F"}})
+    app = LazysnakeApp(Git(repo.root), config=cfg)
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.diff_view.current_fd is not None)
+        await pilot.press("space", "?")
+        await app.workers.wait_for_complete()
+        assert app.screen is app.default_screen
+        assert not repo.git("diff", "--cached")
+        await pilot.press("F")
+        await eventually(lambda: isinstance(app.screen, CommandScreen))
+        await pilot.press(*"toggle stage")
+        await eventually(lambda: app.screen.matches[0].key == "u")
+        await pilot.press("enter")
+        await eventually(lambda: app.snapshot.files[0].display == "M ")
+        await pilot.press("F", *"discard", "enter")
+        await eventually(lambda: app.screen.query("#confirm-prompt"))
+        await pilot.press("escape")
+        await eventually(lambda: app.screen is app.default_screen)
+        assert repo.git("show", ":README.md") == "new content\n"
+
+
+async def test_polls_refresh_a_modified_file_even_if_xy_is_unchanged(repo, eventually):
+    repo.write("README.md", "one\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await eventually(lambda: app.diff_view.current_fd is not None)
+        await app._refreshed()
+        before = app.commits_panel.selected_item
+        old = app.diff_view.current_fd
+        repo.write("README.md", "second edit\n")
+        await app._refreshed(force=False)
+        await eventually(lambda: "second edit" in app.diff_view.current_fd.to_patch())
+        assert app.commits_panel.selected_item is before
+        assert not await app.stage_patch(old, old.to_patch(), reverse=False, context=3)
+        assert not repo.git("diff", "--cached")
+
+
+async def test_stage_literal_paths_and_both_halves_of_a_rename(repo, eventually):
+    repo.write("data[1].txt", "brackets\n")
+    repo.write("data1.txt", "plain\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: len(app.snapshot.files) == 2)
+        assert app.files_panel.select_file("data[1].txt", staged=False)
+        await pilot.press("space")
+        await eventually(lambda: len(app.snapshot.staged_files) == 1)
+        assert repo.git("diff", "--cached", "--name-only").strip() == "data[1].txt"
+        repo.git("mv", "README.md", "renamed.md")
+        await app._refreshed()
+        assert app.files_panel.select_file("renamed.md", staged=True)
+        await pilot.press("space")
+        await eventually(lambda: repo.git("diff", "--cached", "--name-only") == "data[1].txt\n")
+        assert (repo.root / "renamed.md").read_text() == "initial\n"
+
+
+async def test_unborn_repository_without_identity(tmp_path, monkeypatch, eventually):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "missing-gitconfig"))
+    git = Git(tmp_path)
+    await git.run("init", "-b", "main")
+    (tmp_path / "new.txt").write_text("untouched\n", newline="\n")
+    app = LazysnakeApp(git)
+    async with app.run_test() as pilot:
+        await eventually(lambda: len(app.snapshot.files) == 1)
+        await pilot.press("space")
+        await eventually(lambda: len(app.snapshot.staged_files) == 1)
+        assert await git.run("show", ":new.txt") == "untouched\n"
+        await pilot.press("space")
+        await eventually(lambda: len(app.snapshot.untracked_files) == 1)
+        assert await git.run("ls-files") == ""
+        assert (tmp_path / "new.txt").read_text() == "untouched\n"

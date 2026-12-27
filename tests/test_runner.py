@@ -16,6 +16,17 @@ from lazysnake.git.runner import Git, GitError
 _SPAWN = "lazysnake.git.runner.asyncio.create_subprocess_exec"
 
 
+@pytest.mark.parametrize("stream", [False, True])
+async def test_argument_limit_has_a_bounded_error(repo, stream):
+    git = Git(repo.root)
+    run = git.run_streaming if stream else git.run
+    with mock.patch(_SPAWN, side_effect=OSError("argument list too long")):
+        with pytest.raises(GitError, match="argument list too long") as exc:
+            await run("grep", "-e", "X" * 131072)
+    assert len(str(exc.value)) < 256
+    assert exc.value.command == "git grep"
+
+
 class FakeProcess:
     """Subprocess stand-in that hangs until killed and records kill()/wait()."""
 
@@ -50,6 +61,40 @@ def _fake_spawn(proc: FakeProcess, calls: list[dict[str, object]] | None = None)
         return proc
 
     return mock.patch(_SPAWN, spawn)
+
+
+@pytest.mark.parametrize("method", ["run", "streaming", "discover"])
+async def test_cancel_during_process_launch_reaps_the_child(tmp_path, method):
+    """A cancellation can arrive after fork but before the pipe setup completes."""
+    git = Git(tmp_path)
+    proc = FakeProcess()
+    started = asyncio.Event()
+    connected = asyncio.Event()
+
+    async def launch(*args, **kwargs):
+        started.set()
+        await connected.wait()
+        return proc
+
+    with (
+        mock.patch(_SPAWN, launch),
+        mock.patch.object(runner_module, "_kill_process_group", lambda process: process.kill()),
+    ):
+        if method == "discover":
+            task = asyncio.create_task(Git.discover(tmp_path))
+        elif method == "streaming":
+            task = asyncio.create_task(git.run_streaming("fetch"))
+        else:
+            task = asyncio.create_task(git.run("status"))
+        await started.wait()
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        connected.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert proc.killed
+    assert proc.wait_calls >= 1
 
 
 class _ImmediateProc:
@@ -173,6 +218,31 @@ class HungPipeProcess(FakeProcess):
         return self.returncode
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX drains the pipes during cleanup")
+async def test_repeated_cancel_waits_for_child_watcher(monkeypatch) -> None:
+    release = asyncio.Event()
+    watching = asyncio.Event()
+    proc = HungPipeProcess(release)
+    monkeypatch.setattr(runner_module, "_kill_process_group", lambda process: process.kill())
+
+    async def wait():
+        watching.set()
+        await release.wait()
+        return 0
+
+    monkeypatch.setattr(proc, "wait", wait)
+    cleanup = asyncio.create_task(runner_module.terminate_process(proc))
+    await asyncio.wait_for(watching.wait(), timeout=2)
+    for _ in range(3):
+        cleanup.cancel()
+        await asyncio.sleep(0)
+        assert not proc._transport.closed
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await cleanup
+    assert not proc._transport.closed
+
+
 async def test_stop_and_reap_bounds_never_eof_pipe_cleanup(monkeypatch) -> None:
     release = asyncio.Event()
     proc = HungPipeProcess(release)
@@ -273,6 +343,28 @@ async def test_discover_finds_repo_root(repo) -> None:
     sub.mkdir()
     git = await Git.discover(sub)
     assert git.repo_root == repo.root.resolve()
+
+
+async def test_discover_caches_linked_worktree_directory(repo, tmp_path):
+    linked = tmp_path / "linked checkout"
+    repo.git("worktree", "add", "--detach", str(linked))
+    sub = linked / "nested"
+    sub.mkdir()
+    expected = await Git(linked).git_dir(strict=True)
+    git = await Git.discover(sub)
+    assert git.repo_root == linked.resolve()
+    with mock.patch(_SPAWN, side_effect=AssertionError("redundant discovery")):
+        assert await git.git_dir(strict=True) == expected
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows forbids newlines in paths")
+async def test_discover_path_with_newline(repo):
+    path = repo.root / "line\nbreak"
+    path.mkdir()
+    repo.git("-C", str(path), "init")
+    git = await Git.discover(path)
+    assert git.repo_root == path.resolve()
+    assert await git.git_dir(strict=True) == path.resolve() / ".git"
 
 
 async def test_discover_fails_on_plain_directory(tmp_path: Path) -> None:

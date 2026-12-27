@@ -18,8 +18,8 @@ def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print("usage: python -m lazysnake.msg_editor MESSAGE TARGET", file=sys.stderr)
         return 2
-    message = Path(argv[1]).read_text()
-    Path(argv[2]).write_text(message if message.endswith("\n") else message + "\n")
+    message = Path(argv[1]).read_bytes()
+    Path(argv[2]).write_bytes(message if message.endswith(b"\n") else message + b"\n")
     return 0
 
 

@@ -12,7 +12,7 @@ import asyncio
 import os
 import signal
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any, overload
 
@@ -87,6 +87,39 @@ async def _drain_and_reap(proc: asyncio.subprocess.Process) -> None:
     await asyncio.gather(drain(proc.stdout), drain(proc.stderr), proc.wait())
 
 
+async def pump_lines(
+    stream: asyncio.StreamReader | None,
+    is_err: bool,
+    emit: Callable[[bytes, bool, bool], None],
+    max_line_bytes: int | None,
+) -> None:
+    """Drain a pipe through EOF, bounding even lines without a final newline."""
+    if stream is None:
+        return
+    buf = bytearray()
+    truncated = False
+    while chunk := await stream.read(_READ_CHUNK):
+        offset = 0
+        while offset < len(chunk):
+            newline = chunk.find(b"\n", offset)
+            end = len(chunk) if newline < 0 else newline
+            segment = chunk[offset:end]
+            if max_line_bytes is None:
+                buf.extend(segment)
+            else:
+                room = max(0, max_line_bytes - len(buf))
+                buf.extend(segment[:room])
+                truncated = truncated or len(segment) > room
+            if newline < 0:
+                break
+            emit(bytes(buf), is_err, truncated)
+            buf.clear()
+            truncated = False
+            offset = newline + 1
+    if buf or truncated:
+        emit(bytes(buf), is_err, truncated)
+
+
 async def _read_capped(stream: asyncio.StreamReader | None, limit: int) -> tuple[bytes, bool]:
     if stream is None:
         return b"", False
@@ -130,7 +163,26 @@ async def _communicate_capped(
 
 
 async def terminate_process(proc: asyncio.subprocess.Process) -> None:
-    """Kill and reap a subprocess without allowing inherited pipes to hang cleanup."""
+    """Keep the child watcher in charge through repeated preview cancellations.
+
+    Closing a transport before its watcher reaps the process calls Popen.poll,
+    which can steal the exit status. Let the bounded cleanup finish first.
+    """
+    cleanup = asyncio.create_task(_terminate_and_reap(proc))
+    try:
+        await asyncio.shield(cleanup)
+    except asyncio.CancelledError:
+        while not cleanup.done():
+            try:
+                await asyncio.wait({cleanup})
+            except asyncio.CancelledError:
+                continue
+        if not cleanup.cancelled():
+            cleanup.result()
+        raise
+
+
+async def _terminate_and_reap(proc: asyncio.subprocess.Process) -> None:
     _kill_process_group(proc)
     if os.name != "posix":
         try:
@@ -148,14 +200,32 @@ async def terminate_process(proc: asyncio.subprocess.Process) -> None:
         _close_process_pipes(proc)
         task.cancel()
         await asyncio.wait({task}, timeout=_CLEANUP_CANCEL_WAIT)
-    except asyncio.CancelledError:
-        _close_process_pipes(proc)
-        task.cancel()
-        await asyncio.wait({task}, timeout=_CLEANUP_CANCEL_WAIT)
-        raise
 
 
 _stop_and_reap = terminate_process
+
+
+async def start_process(
+    launch: Awaitable[asyncio.subprocess.Process],
+) -> asyncio.subprocess.Process:
+    """Keep ownership of a spawned process until asyncio has connected its pipes.
+
+    Cancelling create_subprocess_exec directly may close the transport and
+    reap the process before asyncio's child watcher receives its exit code.
+    A preview can get cancelled again while a newer row is being highlighted.
+    """
+    pending = asyncio.ensure_future(launch)
+    try:
+        return await asyncio.shield(pending)
+    except asyncio.CancelledError:
+        while not pending.done():
+            try:
+                await asyncio.wait({pending})
+            except asyncio.CancelledError:
+                continue
+        if not pending.cancelled() and pending.exception() is None:
+            await terminate_process(pending.result())
+        raise
 
 
 class GitError(RuntimeError):
@@ -224,7 +294,7 @@ class Git:
         self.timeout = timeout
         self._git_dir: Path | None = None
 
-    async def git_dir(self) -> Path:
+    async def git_dir(self, *, strict: bool = False) -> Path:
         """Absolute path of this repository's git directory.
 
         In a linked worktree ``.git`` is a *file* pointing at the common
@@ -239,10 +309,12 @@ class Git:
             try:
                 out = await self.run("rev-parse", "--absolute-git-dir")
             except GitError:
+                if strict:
+                    raise
                 # Repo too broken to ask git: assume the plain layout and
                 # do not cache, so a later call can retry.
                 return self.repo_root / ".git"
-            self._git_dir = Path(out.strip())
+            self._git_dir = Path(out.removesuffix("\n"))
         return self._git_dir
 
     async def state_file(self, name: str) -> Path:
@@ -254,21 +326,23 @@ class Git:
         cls, start_dir: Path | str = ".", *, timeout: float = DEFAULT_TIMEOUT
     ) -> Git:
         """Locate the repository root from ``start_dir`` and return a runner."""
-        proc = await asyncio.create_subprocess_exec(
-            "git",
-            "rev-parse",
-            "--show-toplevel",
-            cwd=str(start_dir),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            **_spawn_options(),
+        args = ["rev-parse", "--show-toplevel", "--absolute-git-dir"]
+        proc = await start_process(
+            asyncio.create_subprocess_exec(
+                "git",
+                *args,
+                cwd=str(start_dir),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                **_spawn_options(),
+            )
         )
         try:
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=timeout)
         except TimeoutError:
             await terminate_process(proc)
             raise GitError(
-                ["rev-parse", "--show-toplevel"],
+                args,
                 -1,
                 "",
                 f"timed out after {timeout}s",
@@ -279,13 +353,19 @@ class Git:
         if proc.returncode != 0:
             assert proc.returncode is not None  # communicate() reaped the child
             raise GitError(
-                ["rev-parse", "--show-toplevel"],
+                args,
                 proc.returncode,
                 stdout.decode(_ENCODING, _ERRORS),
                 stderr.decode(_ENCODING, _ERRORS),
             )
-        root = stdout.decode(_ENCODING, _ERRORS).strip()
-        return cls(Path(root))
+        paths = stdout.decode(_ENCODING, _ERRORS).removesuffix("\n").split("\n")
+        if len(paths) != 2 or not Path(paths[1]).is_absolute():
+            # Resolve separately when either directory contains a newline.
+            root = await cls(start_dir, timeout=timeout).run("rev-parse", "--show-toplevel")
+            return cls(Path(root.removesuffix("\n")), timeout=timeout)
+        git = cls(Path(paths[0]), timeout=timeout)
+        git._git_dir = Path(paths[1])
+        return git
 
     @overload
     async def run(
@@ -349,6 +429,34 @@ class Git:
                 raise
         raise AssertionError("unreachable")  # pragma: no cover
 
+    async def _spawn(
+        self,
+        args: tuple[str, ...],
+        env_extra: Mapping[str, str] | None,
+        *,
+        pipe_input: bool = False,
+    ) -> asyncio.subprocess.Process:
+        """Keep launch failures (e.g. argument limits) on the Git error path."""
+        try:
+            return await start_process(
+                asyncio.create_subprocess_exec(
+                    "git",
+                    *args,
+                    cwd=str(self.repo_root),
+                    stdin=asyncio.subprocess.PIPE if pipe_input else None,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                    env=self._env(env_extra),
+                    **_spawn_options(),
+                )
+            )
+        except (OSError, ValueError) as err:
+            # A pasted search or commit message can exceed OS limits.
+            # Don't repeat the entire rejected argument in a notification.
+            raise GitError(
+                [args[0][:80]] if args else [], 127, "", f"Could not run Git: {err}"
+            ) from err
+
     async def _run_once(
         self,
         *args: str,
@@ -358,16 +466,7 @@ class Git:
         input: str | None = None,
         max_output_bytes: int | None = None,
     ) -> str | tuple[str, bool]:
-        proc = await asyncio.create_subprocess_exec(
-            "git",
-            *args,
-            cwd=str(self.repo_root),
-            stdin=asyncio.subprocess.PIPE if input is not None else None,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=self._env(env_extra),
-            **_spawn_options(),
-        )
+        proc = await self._spawn(args, env_extra, pipe_input=input is not None)
         stdin_bytes = input.encode(_ENCODING, _ERRORS) if input is not None else None
         try:
             if max_output_bytes is None:
@@ -425,16 +524,26 @@ class Git:
         """
         if max_line_bytes is not None and max_line_bytes < 1:
             raise ValueError("max_line_bytes must be positive")
+        refused = False
+
+        def observe(text: str, is_stderr: bool) -> None:
+            nonlocal refused
+            if is_stderr and _is_lock_refusal(text):
+                refused = True
+            if on_line is not None:
+                on_line(text, is_stderr)
+
         for attempt in range(3):
+            refused = False
             code, combined = await self._run_streaming_once(
                 *args,
-                on_line=on_line,
+                on_line=observe,
                 env_extra=env_extra,
                 timeout=timeout,
                 capture_output=capture_output,
                 max_line_bytes=max_line_bytes,
             )
-            if attempt < 2 and code != 0 and _is_lock_refusal(combined):
+            if attempt < 2 and code != 0 and refused:
                 await asyncio.sleep(0.25 * (attempt + 1))
                 continue
             return code, combined
@@ -449,15 +558,7 @@ class Git:
         capture_output: bool = True,
         max_line_bytes: int | None = None,
     ) -> tuple[int, str]:
-        proc = await asyncio.create_subprocess_exec(
-            "git",
-            *args,
-            cwd=str(self.repo_root),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            env=self._env(env_extra),
-            **_spawn_options(),
-        )
+        proc = await self._spawn(args, env_extra)
         combined: list[str] = []
 
         def _emit(raw: bytes, is_err: bool, truncated: bool = False) -> None:
@@ -469,38 +570,13 @@ class Git:
             if on_line is not None:
                 on_line(text, is_err)
 
-        async def pump(stream: asyncio.StreamReader | None, is_err: bool) -> None:
-            if stream is None:
-                return
-            buf = bytearray()
-            truncated = False
-            while True:
-                chunk = await stream.read(_READ_CHUNK)
-                if not chunk:
-                    break
-                offset = 0
-                while offset < len(chunk):
-                    newline = chunk.find(b"\n", offset)
-                    end = len(chunk) if newline < 0 else newline
-                    segment = chunk[offset:end]
-                    if max_line_bytes is None:
-                        buf.extend(segment)
-                    else:
-                        room = max(0, max_line_bytes - len(buf))
-                        buf.extend(segment[:room])
-                        truncated = truncated or len(segment) > room
-                    if newline < 0:
-                        break
-                    _emit(bytes(buf), is_err, truncated)
-                    buf.clear()
-                    truncated = False
-                    offset = newline + 1
-            if buf or truncated:
-                _emit(bytes(buf), is_err, truncated)
-
         try:
             await asyncio.wait_for(
-                asyncio.gather(pump(proc.stdout, False), pump(proc.stderr, True), proc.wait()),
+                asyncio.gather(
+                    pump_lines(proc.stdout, False, _emit, max_line_bytes),
+                    pump_lines(proc.stderr, True, _emit, max_line_bytes),
+                    proc.wait(),
+                ),
                 timeout=timeout or self.timeout,
             )
         except TimeoutError:

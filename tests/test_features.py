@@ -38,7 +38,7 @@ async def test_ignore_appends_to_existing_gitignore(repo) -> None:
         await app.ignore_file(dbg).wait()
         await pilot.pause()
         content = (repo.root / ".gitignore").read_text()
-        assert content == "target/\ndebug.log\n"
+        assert content == "target/\n/debug.log\n"
 
 
 async def test_stash_with_message(repo) -> None:
@@ -97,14 +97,14 @@ async def test_diff_context_changes_hunk_size(repo) -> None:
         app.action_context_down()  # -> 1
         await app.refresh_state().wait()
         await pilot.pause()
-        rows_at_1 = len(list(app.diff_view.children))
+        rows_at_1 = len(app.diff_view.page_rows)
 
         app.action_context_up()  # -> 2
         app.action_context_up()  # -> 3
         app.action_context_up()  # -> 4 (clamps at 9 later; fine)
         await app.refresh_main().wait()
         await pilot.pause()
-        rows_at_4 = len(list(app.diff_view.children))
+        rows_at_4 = len(app.diff_view.page_rows)
 
         assert rows_at_4 > rows_at_1
         assert app.diff_context == 4

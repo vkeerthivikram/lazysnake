@@ -33,7 +33,7 @@ async def test_app_boots_and_lists_files(repo) -> None:
         # The interactive diff view is populated for the selection (README.md
         # is a tracked modification, so it renders as a navigable diff).
         assert app.diff_view.current_fd is not None
-        assert len(list(app.diff_view.children)) > 0
+        assert app.diff_view.page_rows
 
 
 async def test_space_stages_selected_file(repo, eventually) -> None:

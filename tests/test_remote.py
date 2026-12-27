@@ -5,6 +5,39 @@ from __future__ import annotations
 from lazysnake.git.runner import Git
 from lazysnake.git.status import parse_status
 from lazysnake.ui.app import LazysnakeApp
+from lazysnake.ui.modals import ConfirmScreen
+
+
+async def test_push_rejects_change_after_confirmation_opened(remote_repo, eventually):
+    repo = remote_repo
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.snapshot.oid)
+        await pilot.press("P")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        assert app.snapshot.oid[:12] in app.screen.prompt
+        repo.git("commit", "--allow-empty", "-m", "unexpected commit")
+        await pilot.press("y")
+        await app.workers.wait_for_complete()
+        assert not repo.git("ls-remote", "--heads", "origin")
+        assert not app.snapshot.upstream
+        assert app.snapshot.oid == repo.git("rev-parse", "HEAD").strip()
+
+
+async def test_setup_push_when_a_tag_has_the_branch_name(remote_repo, eventually):
+    repo = remote_repo
+    repo.git("tag", "main")
+    repo.git("commit", "--allow-empty", "-m", "branch version")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.snapshot.oid)
+        await pilot.press("P")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        await pilot.press("y")
+        await app.workers.wait_for_complete()
+        assert app.snapshot.upstream == "origin/main"
+        assert repo.git("ls-remote", "--heads", "origin").split()[0] == app.snapshot.oid
+        assert not repo.git("ls-remote", "--tags", "origin")
 
 
 async def test_push_sets_upstream_then_plain_push(remote_repo) -> None:

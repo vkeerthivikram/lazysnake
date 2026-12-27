@@ -1,0 +1,187 @@
+"""Exercise the real index, staging transactions and the boundary with full undo."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+
+from lazysnake.git.index_undo import IndexChange, is_index_command
+from lazysnake.git.runner import Git
+from lazysnake.git.snapshot import Snapshot
+from lazysnake.ui.app import LazysnakeApp
+
+
+async def test_staging_undo_keeps_later_worktree_edits_and_unrelated_refs(repo, eventually):
+    path = repo.write("README.md", "staged version\n")
+    repo.write("neighbour", "unchanged\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.files_panel.selected_item is not None)
+        await pilot.press("space")
+        await eventually(lambda: bool(app.snapshot.staged_files))
+        assert isinstance(app._undo_stack[-1], IndexChange)
+        assert repo.git("show", ":README.md") == "staged version\n"
+        repo.write("README.md", "typed later\n")
+        other = repo.write("neighbour", "edited too\n")
+        repo.git("tag", "independent")
+        await pilot.press("z", "y")
+        await eventually(lambda: bool(app._redo_stack))
+        assert repo.git("show", ":README.md") == "initial\n"
+        assert path.read_bytes() == b"typed later\n"
+        await app.redo().wait()
+        assert repo.git("show", ":README.md") == "staged version\n"
+        assert path.read_bytes() == b"typed later\n"
+        assert other.read_bytes() == b"edited too\n"
+        assert repo.git("tag").strip() == "independent"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_patch_undo_preserves_edits_after_staging(repo, eventually, reverse):
+    path = repo.write("README.md", "initial\nreviewed\n")
+    if reverse:
+        repo.git("add", "README.md")
+    original = repo.git("show", ":README.md")
+    expected = "initial\n" if reverse else "initial\nreviewed\n"
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        await pilot.press("enter", "space")
+        await eventually(lambda: repo.git("show", ":README.md") == expected and not app.workers)
+        repo.write("README.md", "typed after staging\n")
+        other = repo.write("later", "untracked\n")
+        await pilot.press("z", "y")
+        await eventually(lambda: bool(app._redo_stack))
+        assert repo.git("show", ":README.md") == original
+        assert path.read_bytes() == b"typed after staging\n"
+        assert other.read_bytes() == b"untracked\n"
+        await app.redo().wait()
+        assert repo.git("show", ":README.md") == expected
+        assert path.read_bytes() == b"typed after staging\n"
+        assert other.read_bytes() == b"untracked\n"
+
+
+@pytest.mark.parametrize("event", ["stage", "checkout", "advance", "lock", "flag", "intent"])
+@pytest.mark.parametrize("redo", [True, False])
+async def test_stale_index_history_never_overwrites_an_external_change(repo, event, redo):
+    repo.write("README.md", "change\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await app._refreshed()
+        await app.toggle_stage_all().wait()
+        if redo:
+            await app.undo().wait()
+        if event == "stage":
+            repo.write("other", "external\n")
+            repo.git("add", "other")
+        elif event == "checkout":
+            repo.git("switch", "-c", "elsewhere")
+        elif event == "advance":
+            repo.git("commit", "--allow-empty", "-m", "new")
+        elif event == "flag":
+            repo.git("update-index", "--assume-unchanged", "README.md")
+        elif event == "intent":
+            repo.write("extra", "content\n")
+            repo.git("add", "-N", "extra")
+        else:
+            (repo.root / ".git/index.lock").write_bytes(b"other writer")
+        before = (repo.root / ".git/index").read_bytes()
+        await (app.redo() if redo else app.undo()).wait()
+        assert (repo.root / ".git/index").read_bytes() == before
+        assert len(app._redo_stack if redo else app._undo_stack) == 1
+        if event == "lock":
+            assert (repo.root / ".git/index.lock").read_bytes() == b"other writer"
+
+
+def test_fast_checkpoint_accepts_only_known_staging_forms():
+    patch = ("apply", "--cached", "--whitespace=nowarn")
+    assert is_index_command(patch)
+    assert is_index_command((*patch, "--reverse"))
+    assert is_index_command(("reset", "-q", "a" * 40, "--", "file"))
+    assert is_index_command(("reset", "-q", "--", ":/"))
+    for command in (
+        ("reset", "-q", "--hard", "--"),
+        ("reset", "-q", "a" * 40, "--"),
+        ("reset", "-q", "HEAD~1"),
+        ("add", "--edit"),
+        ("apply", "--cached"),
+        ("apply", "--index", "--whitespace=nowarn"),
+        (*patch, "--3way"),
+        (*patch, "--reverse", "--", "other.patch"),
+    ):
+        assert not is_index_command(command)
+
+
+async def test_staging_cancellation_after_git_writes_leaves_index_unchanged(repo, monkeypatch):
+    repo.write("README.md", "change\n")
+    git = Git(repo.root)
+    app = LazysnakeApp(git)
+    async with app.run_test():
+        await app._refreshed()
+        old = (repo.root / ".git/index").read_bytes()
+        run = git.run
+        ready = asyncio.Event()
+
+        async def pause(*args, **kwargs):
+            result = await run(*args, **kwargs)
+            if args == ("add", "-A"):
+                assert Path(kwargs["env_extra"]["GIT_INDEX_FILE"]).read_bytes() != old
+                ready.set()
+                await asyncio.Event().wait()
+            return result
+
+        monkeypatch.setattr(git, "run", pause)
+        task = asyncio.create_task(app.run_git("add", "-A", index_only=True))
+        await asyncio.wait_for(ready.wait(), timeout=10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert (repo.root / ".git/index").read_bytes() == old
+        assert not list((repo.root / ".git").glob("index.lock*"))
+        assert not app._undo_stack
+
+
+async def test_stage_commit_then_undo_and_redo_both_in_order(repo):
+    repo.write("README.md", "changed\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await app._refreshed()
+        await app.toggle_stage_all().wait()
+        await app.commit("save").wait()
+        assert isinstance(app._undo_stack[-2], IndexChange)
+        assert isinstance(app._undo_stack[-1], Snapshot)
+        tip = repo.git("rev-parse", "HEAD")
+        await app.undo().wait()
+        assert repo.git("show", ":README.md") == "changed\n"
+        await app.undo().wait()
+        assert repo.git("show", ":README.md") == "initial\n"
+        await app.redo().wait()
+        assert repo.git("show", ":README.md") == "changed\n"
+        await app.redo().wait()
+        assert repo.git("rev-parse", "HEAD") == tip
+
+
+async def test_one_git_write_before_refresh_for_ordinary_tracked_files(
+    repo, monkeypatch, eventually
+):
+    repo.write("README.md", "edit\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await app._refreshed()
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        run = app.git.run
+        commands = []
+
+        async def record(*args, **kwargs):
+            commands.append(args[0])
+            return await run(*args, **kwargs)
+
+        monkeypatch.setattr(app.git, "run", record)
+        for staged, command in [(False, "add"), (True, "reset")]:
+            commands.clear()
+            await app.toggle_stage(app.snapshot.files[0], staged_view=staged).wait()
+            await eventually(lambda: not app.workers)
+            assert commands[0] == command
+            assert "write-tree" not in commands and "commit-tree" not in commands
+            assert repo.git("show", ":README.md") == ("initial\n" if staged else "edit\n")

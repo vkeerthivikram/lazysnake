@@ -59,6 +59,7 @@ class RepoSnapshot:
     merging: bool = False
     bisecting: bool = False
     cherry_picking: bool = False
+    reverting: bool = False
 
     @property
     def staged_files(self) -> list[FileEntry]:

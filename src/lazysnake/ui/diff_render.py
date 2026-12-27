@@ -77,7 +77,9 @@ def render_file_diff(fd: FileDiff, *, note: str | None = None) -> Text:
     return out
 
 
-def render_file_diffs(fds: list[FileDiff], *, note: str | None = None) -> Text:
+def render_file_diffs(
+    fds: list[FileDiff], *, note: str | None = None, renderer: str = "numbered"
+) -> Text:
     """Render file diffs, capped at ``MAX_RENDER_LINES`` rendered lines.
 
     Beyond the cap a trailing "(N more lines)" note replaces the rest, so
@@ -131,7 +133,7 @@ def render_file_diffs(fds: list[FileDiff], *, note: str | None = None) -> Text:
             for pl in hunk.lines:
                 if used >= content_limit:
                     break
-                _append_patch_line(out, pl)
+                append_patch_line(out, pl, renderer)
                 used += 1
 
     if capped:
@@ -169,18 +171,22 @@ def render_untracked(
     return out
 
 
-def _append_patch_line(out: Text, pl: PatchLine) -> None:
-    if pl.kind is LineKind.CONTEXT:
+def append_patch_line(out: Text, pl: PatchLine, renderer: str, *, end: str = "\n") -> None:
+    """Only the displayed text changes. Patch assembly always uses the original line."""
+    if pl.kind is LineKind.META:
+        out.append("  " + pl.content + end, style=META)
+        return
+    if renderer != "compact":
         out.append(f" {num_column(pl.old_no)} {num_column(pl.new_no)} ", style="dim")
-        out.append(pl.content + "\n")
-    elif pl.kind is LineKind.ADDITION:
-        out.append(f" {num_column(pl.old_no)} {num_column(pl.new_no)} ", style="dim")
-        out.append("+" + pl.content + "\n", style=ADD)
+    content = pl.content
+    if renderer == "whitespace":
+        content = content.replace(" ", "·").replace("\t", "→\t").replace("\r", "␍")
+    if pl.kind is LineKind.ADDITION:
+        out.append("+" + content + end, style=ADD)
     elif pl.kind is LineKind.DELETION:
-        out.append(f" {num_column(pl.old_no)} {num_column(pl.new_no)} ", style="dim")
-        out.append("-" + pl.content + "\n", style=DEL)
+        out.append("-" + content + end, style=DEL)
     else:
-        out.append("  " + pl.content + "\n", style=META)
+        out.append((" " if renderer == "compact" else "") + content + end)
 
 
 def render_message(message: str) -> Text:
@@ -188,7 +194,9 @@ def render_message(message: str) -> Text:
     return Text(message + "\n", style=NOTE)
 
 
-def render_commit(commit: Commit, files: list[FileDiff]) -> Text:
+def render_commit(
+    commit: Commit, files: list[FileDiff], *, message: str = "", renderer: str = "numbered"
+) -> Text:
     out = Text()
     out.append(f"commit {commit.sha}\n", style="bold yellow")
     out.append(f"Author: {commit.author}\n", style="")
@@ -196,9 +204,10 @@ def render_commit(commit: Commit, files: list[FileDiff]) -> Text:
     if commit.refs:
         out.append(f"Refs:   {commit.refs}\n", style="bold cyan")
     out.append("\n")
-    out.append(f"    {commit.subject}\n\n")
+    body = (message or commit.subject).strip().replace("\n", "\n    ")
+    out.append(f"    {body}\n\n")
     if files:
-        out.append(render_file_diffs(files))
+        out.append(render_file_diffs(files, renderer=renderer))
     else:
         out.append("    (no textual diff)\n", style=NOTE)
     return out
@@ -222,13 +231,15 @@ def render_branch_view(branch: Branch, commits: list[Commit]) -> Text:
     return out
 
 
-def render_stash_view(entry: StashEntry, files: list[FileDiff]) -> Text:
+def render_stash_view(
+    entry: StashEntry, files: list[FileDiff], *, renderer: str = "numbered"
+) -> Text:
     out = Text()
     out.append(f"{entry.name}\n", style="bold magenta")
     out.append(f"{entry.subject}\n", style="dim")
     out.append(f"{entry.when}\n\n", style="dim")
     if files:
-        out.append(render_file_diffs(files))
+        out.append(render_file_diffs(files, renderer=renderer))
     else:
         out.append("  (no textual diff)\n", style=NOTE)
     return out
