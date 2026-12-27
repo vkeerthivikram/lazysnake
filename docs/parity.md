@@ -29,7 +29,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 
 | Context | Rows | Mapped | Limited | Open |
 | --- | ---: | --- | --- | --- |
-| [Global keybindings](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L9-L38) | 30 | 9-12, 15-20, 22-27, 29-34, 36 | 13-14, 21, 28, 35, 37-38 | — |
+| [Global keybindings](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L9-L38) | 30 | 9-12, 15-20, 22-27, 29-34, 36-38 | 13-14, 21, 28, 35 | — |
 | [List panel navigation](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L44-L55) | 12 | 44-55 | — | — |
 | [Commit files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L61-L76) | 16 | 61-62, 64, 66-69, 71-76 | 63, 65, 70 | — |
 | [Commit message](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L82-L87) | 6 | 82-87 | — | — |
@@ -52,7 +52,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | [Submodules](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L423-L431) | 9 | 423-431 | — | — |
 | [Tags](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L437-L449) | 13 | 437-449 | — | — |
 | [Worktrees](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L455-L460) | 6 | 455-460 | — | — |
-| **Total** | 342 | 329 | 13 | 0 |
+| **Total** | 342 | 331 | 11 | 0 |
 
 ## Local behavior and evidence
 
@@ -65,7 +65,11 @@ shell command, outside undo. Suspend needs terminal support. Edit config and res
 reload. Push and pull cover one branch at a time. `(` and `)` adjust rename detection.
 `Alt+V` compares revisions and `R` reverses the pair inside the comparison. Patch,
 filter, changed-file search and read-only whitespace options vary by view. Session
-checkpoints cannot rewind earlier sessions. Whole-file, hunk and line staging usually
+checkpoints use guarded post-action snapshots. Ctrl+E then Alt+U or Alt+Y
+reviews undo or redo across sessions using the last 500 current-branch reflog
+entries. This moves only the branch tip, leaving the index and worktree intact.
+Detached HEAD, expired records and active operations are excluded. See
+[tip moves](../src/lazysnake/git/reflog_move.py) and [undo tests](../tests/test_snapshot_undo.py). Whole-file, hunk and line staging usually
 capture just the index. Cycle numbered, compact and visible-whitespace diffs with the vertical
 bar and backslash keys. See [renderer tests](../tests/test_diff_options.py).
 

@@ -459,6 +459,8 @@ class ReflogScreen(HistoryScreen):
     BINDINGS: ClassVar[list[BindingType]] = [
         *list_tab_bindings("reflog"),
         ("n", "recover", "Create recovery branch"),
+        ("alt+u", "tip_move(False)", "Undo branch tip"),
+        ("alt+y", "tip_move(True)", "Redo branch tip"),
         ("/", "filter", "Filter reflog"),
         ("j", "move(1)", "Next entry"),
         ("k", "move(-1)", "Previous entry"),
@@ -491,7 +493,7 @@ class ReflogScreen(HistoryScreen):
             "HEAD reflog",
             "n recover   / filter   s short SHA   a action   m details   h history\n"
             "Space detach   g reset   W worktree   C mark   c pick   x clear   B/G bisect\n"
-            "D difftool   Alt+O host   M move to branch   Alt+←/→ jump",
+            "D difftool  Alt+O host  M move  Alt+←/→ jump  Alt+U/Y undo/redo branch tip",
         )
         self.limit = limit
         self._all: list[ReflogEntry] = []
@@ -646,6 +648,49 @@ class ReflogScreen(HistoryScreen):
 
     def action_bisect_view(self) -> None:
         self.app.action_bisect_view()
+
+    @work(exclusive=True, group="tip-review")
+    async def action_tip_move(self, redo: bool) -> None:
+        from lazysnake.git.reflog_move import TipMove
+
+        snapshot = self.app.snapshot
+        try:
+            move = await TipMove.read(self.git, snapshot, redo=redo)
+        except GitError as err:
+            self.notify(str(err), severity="warning")
+            return
+        if self.app.screen is not self:
+            return
+
+        def submit() -> None:
+            self.app.run_worker(
+                self.app.mutate(
+                    move.message,
+                    "update-ref",
+                    "--no-deref",
+                    "-m",
+                    move.message,
+                    move.ref,
+                    move.new,
+                    move.old,
+                    checkpoint=False,
+                    prepare=lambda: move.verify(self.git, snapshot),
+                    success=f"Moved {snapshot.branch} to {move.new[:12]}",
+                    refresh_on_error=True,
+                ),
+                exclusive=True,
+                group="action",
+            )
+            self.dismiss()
+
+        verb = "Redo" if redo else "Undo"
+        self.app.confirm(
+            f"{verb} latest branch tip change on {snapshot.branch!r}?\n"
+            f"{move.old[:12]} → {move.new[:12]}\n"
+            "Index and working files stay unchanged. Staged changes may look different. "
+            "Use the branch reflog for the reverse operation.",
+            submit,
+        )
 
     def action_recover(self) -> None:
         if entry := self.selected:

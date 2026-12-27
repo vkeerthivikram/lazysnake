@@ -87,6 +87,7 @@ limits and the tests behind each group of commands.
 | Submodules `b` | Review bulk initialization, update, recursive update or deinitialization. Includes filtered-out paths. Session undo cannot restore submodule checkouts or configuration |
 | `f` / `p` / `P` | Fetch / pull / push, with live output in the command log |
 | `z` / `Ctrl+Y` | Undo / redo a local checkpoint in this session |
+| `Ctrl+E` then `Alt+U` / `Alt+Y` | Review undo / redo of the latest current-branch tip move across sessions. Keeps files and index unchanged. Uses the last 500 branch reflog entries |
 | `R` / `K` / `Ctrl+S` | Continue / abort / skip a paused Git operation. Merge has no skip |
 | `V` | Inspect an active bisect and its remaining candidates |
 | `r` / `q` | Refresh / quit |

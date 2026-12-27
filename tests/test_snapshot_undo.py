@@ -856,3 +856,47 @@ async def test_full_undo_does_not_recreate_tracked_file_over_ignored_replacement
         assert (repo.root / "private").read_bytes() == b"later ignored file\n"
         assert repo.git("ls-files", "private") == ""
         assert not app._redo_stack
+
+
+@pytest.mark.parametrize("stale", [False, True])
+async def test_reflog_moves_across_sessions_preserve_index_and_worktree(repo, eventually, stale):
+    from lazysnake.ui.history import ReflogScreen
+    from lazysnake.ui.modals import ConfirmScreen
+
+    tips = [repo.git("rev-parse", "HEAD").strip()]
+    for msg in ["first", "second"]:
+        repo.write("README.md", msg + "\n")
+        repo.commit_all(msg)
+        tips.append(repo.git("rev-parse", "HEAD").strip())
+    repo.write("README.md", "index\n")
+    repo.git("add", "README.md")
+    repo.write("README.md", "private\n")
+    index = repo.git("write-tree")
+    for key, expected in [
+        ("alt+u", tips[1]),
+        ("alt+u", tips[0]),
+        ("alt+y", tips[1]),
+        ("alt+y", tips[2]),
+    ]:
+        app = LazysnakeApp(Git(repo.root))
+        async with app.run_test() as pilot:
+            await app._refreshed()
+            await pilot.press("ctrl+e")
+            await eventually(
+                lambda app=app: isinstance(app.screen, ReflogScreen) and app.screen.entries
+            )
+            await pilot.press(key)
+            await eventually(lambda app=app: isinstance(app.screen, ConfirmScreen))
+            assert expected[:12] in app.screen.prompt
+            if stale:
+                repo.git("branch", "other")
+                repo.git("switch", "other")
+                expected = tips[-1]
+            await pilot.press("y")
+            await app.workers.wait_for_complete()
+            assert repo.git("rev-parse", "main").strip() == expected
+            assert repo.git("write-tree") == index
+            assert (repo.root / "README.md").read_bytes() == b"private\n"
+            if stale:
+                assert repo.git("branch", "--show-current").strip() == "other"
+                break
