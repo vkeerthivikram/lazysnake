@@ -188,11 +188,8 @@ async def block_origin(git: Git, file: ConflictFile, index: int, *, ours: bool) 
         if (meta := record.partition("\t")[0]).endswith(" " + stage)
     )
     source = f"Stage {stage} · blob {blob[:12]}"
-    content = file.blocks[index].ours if ours else file.blocks[index].theirs
-    if not content:
-        return f"{source} · empty side"
     try:
-        lines = await block_lines(git, file, index, ours=ours)
+        _, lines = await block_lines(git, file, index, ours=ours)
     except ValueError as err:
         return f"{source} · {err}"
     origins = {
@@ -205,7 +202,8 @@ async def block_origin(git: Git, file: ConflictFile, index: int, *, ours: bool) 
 
 async def block_lines(
     git: Git, file: ConflictFile, index: int, *, ours: bool
-) -> list[FileRevision]:
+) -> tuple[str, list[FileRevision]]:
+    """Return the verified side commit and the lines attributed to it or its ancestors."""
     stage = "2" if ours else "3"
     blobs = {
         meta.split()[2]: meta.split()[1]
@@ -229,7 +227,7 @@ async def block_lines(
         if not tree.partition("\t")[0].endswith(" blob " + blob):
             continue
         if not content:
-            return await _deletion_lines(git, file, block, sha, blobs, stage)
+            return sha, await _deletion_lines(git, file, block, sha, blobs, stage)
         break
     else:
         raise ValueError("no verified commit")
@@ -238,14 +236,25 @@ async def block_lines(
         raise ValueError("file too large for attribution")
     # Include line boundaries so that a partial match inside another word
     # cannot become the origin. Git inserts a final LF before the markers.
-    text = "\n" + raw.replace("\r\n", "\n")
-    if not text.endswith("\n"):
-        text += "\n"
-    needle = "\n" + content.replace("\r\n", "\n")
+    text = "\n" + _marker_text(raw)
+    needle = "\n" + _marker_text(content)
     offset = text.find(needle)
-    if offset < 0 or text.find(needle, offset + 1) >= 0:
+    if offset < 0:
         raise ValueError("no unique match")
-    start = text.count("\n", 0, offset) + 1
+    if text.find(needle, offset + 1) < 0:
+        start = text.count("\n", 0, offset) + 1
+    else:
+        # Repeated lines are safe only if projecting every block onto
+        # this side reconstructs the entire indexed blob. A cleanly
+        # merged edit elsewhere can otherwise shift the coordinates.
+        side = "ours" if ours else "theirs"
+        projected = file.resolve((side,) * len(file.blocks)).decode()
+        if _marker_text(projected) != _marker_text(raw):
+            raise ValueError("no unique match")
+        removed = sum(
+            b.end + 1 - b.start - b.resolve(side).count("\n") for b in file.blocks[:index]
+        )
+        start = block.start + 1 - removed
     end = start + content.count("\n")
     result: list[FileRevision] = []
     while start < end:
@@ -254,7 +263,13 @@ async def block_lines(
             raise ValueError("blame incomplete")
         result.extend(rows[: end - start])
         start += len(rows)
-    return result
+    return sha, result
+
+
+def _marker_text(text: str) -> str:
+    """Match the newline Git supplies before a marker, without changing stored bytes."""
+    text = text.replace("\r\n", "\n")
+    return text + "\n" if text and not text.endswith("\n") else text
 
 
 async def _deletion_lines(
@@ -264,9 +279,9 @@ async def _deletion_lines(
     from lazysnake.git.diff import LineKind, parse_diff
     from lazysnake.git.history import DIFF_FLAGS
 
-    base = block.base
+    base = _marker_text(block.base or "")
     if not base and "1" in blobs:
-        changed = block.theirs if stage == "2" else block.ours
+        changed = _marker_text(block.theirs if stage == "2" else block.ours)
         opposite = blobs["3" if stage == "2" else "2"]
         raw, truncated = await git.run(
             "diff", *DIFF_FLAGS, "-U0", blobs["1"], opposite, max_output_bytes=MAX_CONFLICT_BYTES
@@ -274,7 +289,7 @@ async def _deletion_lines(
         if not truncated:
             matches = [
                 "".join(line.content + "\n" for line in h.lines if line.kind == LineKind.DELETION)
-                for fd in parse_diff(raw)
+                for fd in parse_diff(raw.replace("\r\n", "\n"))
                 for h in fd.hunks
                 if "".join(
                     line.content + "\n" for line in h.lines if line.kind == LineKind.ADDITION
@@ -288,7 +303,7 @@ async def _deletion_lines(
     original, truncated = await git.run(
         "cat-file", "blob", blobs["1"], max_output_bytes=MAX_CONFLICT_BYTES
     )
-    haystack, needle = "\n" + original, "\n" + base
+    haystack, needle = "\n" + _marker_text(original), "\n" + base
     offset = haystack.find(needle)
     if truncated or offset < 0 or haystack.find(needle, offset + 1) >= 0:
         raise ValueError("ambiguous base text")
@@ -327,7 +342,7 @@ def _deleted_block(
 
     lines = [
         line
-        for fd in parse_diff(patch)
+        for fd in parse_diff(patch.replace("\r\n", "\n"))
         for h in fd.hunks
         for line in h.lines
         if line.kind is LineKind.DELETION

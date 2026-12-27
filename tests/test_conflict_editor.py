@@ -466,3 +466,85 @@ async def test_conflict_jump_selects_verified_origin_lines(repo, eventually, sty
         await pilot.press("escape")
         await eventually(lambda: app.screen is editor)
         assert repo.git("ls-files", "-u") == before
+
+
+@pytest.mark.parametrize("style", ["merge", "diff3"])
+@pytest.mark.parametrize("ours", [True, False])
+async def test_repeated_conflict_lines_require_verified_side(repo, style, ours):
+    repo.git("config", "merge.conflictStyle", style)
+    repo.write(PATH, contents("base 1", "base 2"))
+    repo.commit_all("base")
+    repo.git("switch", "-c", "other")
+    repo.write(PATH, contents("theirs", "theirs"))
+    repo.commit_all("topic changes")
+    repo.git("switch", "main")
+    path = repo.write(PATH, contents("ours", "ours"))
+    repo.commit_all("main changes")
+    repo.git("merge", "--no-edit", "other", check=False)
+    git = Git(repo.root)
+    file = await load_conflicts(git, PATH)
+    assert len(file.blocks) == 2
+    before = path.read_bytes()
+    for i, line in enumerate((2, 13)):
+        _, rows = await conflicts.block_lines(git, file, i, ours=ours)
+        assert [row.original_number for row in rows] == [line]
+        assert rows[0].sha == repo.git("rev-parse", "HEAD" if ours else "MERGE_HEAD").strip()
+    assert path.read_bytes() == before
+    path.write_bytes(before.replace(b"header", b"external edit"))
+    changed = await load_conflicts(git, PATH)
+    with pytest.raises(ValueError, match="no unique match"):
+        await conflicts.block_lines(git, changed, 1, ours=ours)
+
+
+@pytest.mark.parametrize("style", ["merge", "diff3"])
+@pytest.mark.parametrize("final_lf", [True, False])
+async def test_empty_origin_handles_crlf_markers_and_missing_final_lf(repo, style, final_lf):
+    repo.git("config", "merge.conflictStyle", style)
+    tail = "\ntail\n" if final_lf else ""
+    repo.write(PATH, "header\nbase" + tail)
+    repo.commit_all("base")
+    repo.git("switch", "-c", "other")
+    repo.write(PATH, "header\nother" + tail)
+    repo.commit_all("topic")
+    repo.git("switch", "main")
+    path = repo.write(PATH, "header\n" + ("tail\n" if final_lf else ""))
+    repo.commit_all("delete original")
+    repo.git("merge", "--no-edit", "other", check=False)
+    path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    git = Git(repo.root)
+    file = await load_conflicts(git, PATH)
+    assert file.blocks[0].ours == ""
+    _, rows = await conflicts.block_lines(git, file, 0, ours=True)
+    assert [row.content for row in rows] == ["base"]
+    assert rows[0].deleted and rows[0].original_number == 2
+    assert "delete original" in await conflicts.block_origin(git, file, 0, ours=True)
+    assert path.read_bytes() == file.original
+
+
+async def test_origin_jump_breaks_equal_commit_times_in_favor_of_tip(repo, monkeypatch, eventually):
+    from lazysnake.ui.diff_tools import LineOriginScreen
+
+    monkeypatch.setenv("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z")
+    repo.write(PATH, "old1\nold2\n")
+    repo.commit_all("base")
+    repo.git("switch", "-c", "other")
+    repo.write(PATH, "their version\n")
+    repo.commit_all("topic")
+    repo.git("switch", "main")
+    repo.write(PATH, "first\nold2\n")
+    repo.commit_all("first change")
+    repo.write(PATH, "first\nsecond\n")
+    repo.commit_all("second change")
+    tip = repo.git("rev-parse", "HEAD").strip()
+    repo.git("merge", "--no-edit", "other", check=False)
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.snapshot.in_conflict)
+        await pilot.press("enter")
+        await eventually(lambda: isinstance(app.screen, ConflictScreen))
+        await pilot.press("I")
+        await eventually(
+            lambda: isinstance(app.screen, LineOriginScreen) and app.screen.patch.related
+        )
+        assert app.screen.entry.sha == tip
+        assert app.screen.entry.related == (2,)

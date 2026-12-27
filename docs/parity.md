@@ -215,6 +215,10 @@ Code [panels](../src/lazysnake/ui/panels.py) · Tests [diff tools](../tests/test
 **Main panel (merging).** Step between conflict blocks, files and sides. Resolve either
 or both sides, undo or redo a choice, preview, edit externally and stage. `i` locates
 origins when the selected side matches a unique block and its commit can be verified.
+For repeated text, selecting the same side for every block must reconstruct
+its entire indexed file before positional attribution is allowed. The
+verified tip wins a tie in committer timestamps. Line ending normalization
+for lookup leaves the conflict file and index untouched.
 Alt+Left and Alt+Right revisit blocks. `O` opens the working document, with the
 same confirmation as Files. Use `h/l` and `I` to open the newest verified
 origin and highlight the corresponding lines. For an empty side the lookup

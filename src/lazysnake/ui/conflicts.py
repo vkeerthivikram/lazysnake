@@ -282,8 +282,10 @@ class ConflictScreen(ModalScreen[ConflictResult]):
         try:
             async with self.app._git_lock:
                 await check_conflicts(self.app.git, file)
-            rows = await block_lines(self.app.git, file, index, ours=side == "ours")
-            newest = max(rows, key=lambda row: row.committed_at)
+            tip, rows = await block_lines(self.app.git, file, index, ours=side == "ours")
+            # Git stores seconds. Prefer the verified tip over its ancestors
+            # when both sides of an edit share the same commit time.
+            newest = max(rows, key=lambda row: (row.committed_at, row.sha == tip))
             related = tuple(
                 row.original_number
                 for row in rows

@@ -62,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Attribute repeated conflict lines when the full indexed side matches.
+  Find deletions with CRLF markers or no final newline and prefer the
+  verified tip when commit times tie.
+
 - Skip stale untracked previews if a parent directory changes to a link
   between status and navigation.
 
