@@ -539,3 +539,64 @@ refresh and 6.7 ms unchanged poll. One startup after imports took 132.1 ms.
 Even the closest result, large unstage to index at 1.12×, missed the
 90% target. Repeated navigation includes return visits to the same files.
 Measure cold visits separately before generalizing to longer file lists.
+
+### First visits, return visits and staging feedback
+
+Repeated the five scenarios above on `34d9b51` and added a sixth with
+`--walk --reps 10`. All exited 0, including the source and portable archive
+checks against the same LazyGit v0.69.0 binary. The walk used 500 commits,
+13 tracked files and 11 changes. Each client started six times. There were
+60 samples in each direction for the walk and 18 for each other action.
+All terminal sizes, software versions, settling periods and order rotation
+were unchanged. The ratios below use the displayed median milliseconds.
+
+| Scenario and endpoint | LazyGit ms | Source ms | Source ratio | Archive ms | Archive ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single file startup | 66.6 | 631.6 | 9.48× | 602.8 | 9.05× |
+| Stage to index | 5.7 | 7.8 | 1.37× | 8.3 | 1.46× |
+| Unstage to index | 6.6 | 9.2 | 1.39× | 9.0 | 1.36× |
+| Stage to status | 8.9 | 28.2 | 3.17× | 27.8 | 3.12× |
+| Unstage to status | 9.4 | 30.8 | 3.28× | 27.6 | 2.94× |
+| Two files startup | 65.6 | 581.1 | 8.86× | 659.6 | 10.05× |
+| Next to changed line | 8.3 | 16.0 | 1.93× | 16.2 | 1.95× |
+| Previous to changed line | 7.2 | 10.1 | 1.40× | 14.2 | 1.97× |
+| Long diff startup | 72.7 | 595.8 | 8.20× | 639.0 | 8.79× |
+| Next to long diff | 9.5 | 22.5 | 2.37× | 26.0 | 2.74× |
+| Previous to short diff | 7.9 | 17.6 | 2.23× | 19.9 | 2.52× |
+| Larger repository startup | 79.2 | 528.9 | 6.68× | 637.8 | 8.05× |
+| Large stage to index | 10.9 | 14.6 | 1.34× | 12.6 | 1.16× |
+| Large unstage to index | 9.2 | 13.3 | 1.45× | 12.2 | 1.33× |
+| Large stage to status | 13.8 | 39.3 | 2.85× | 33.7 | 2.44× |
+| Large unstage to status | 12.1 | 36.9 | 3.05× | 35.1 | 2.90× |
+| Larger navigation startup | 78.1 | 522.1 | 6.69× | 680.4 | 8.71× |
+| Large next to changed line | 9.4 | 17.0 | 1.81× | 14.7 | 1.56× |
+| Large previous to changed line | 8.4 | 10.6 | 1.26× | 12.5 | 1.49× |
+| Eleven edited files startup | 67.7 | 599.8 | 8.86× | 713.7 | 10.54× |
+| First visit via j | 7.7 | 17.3 | 2.25× | 18.2 | 2.36× |
+| Return via k | 7.8 | 16.2 | 2.08× | 17.6 | 2.26× |
+
+No median met the 90% goal. The closest was the archive's large stage
+to index at 86.5% of LazyGit speed. Source startup was still 6.68–9.48×
+as long. Returning over a longer list also cost more than alternating
+between two files. The eight-entry preview cache is cleared on status
+refresh, so a return visit can still require a Git read.
+
+A separate source experiment alternated the previous build, the updated
+build twice and the previous build again. Each batch ran three sessions
+of five stage/unstage pairs against the same release. Grouping the command
+log repaint with status for up to 6 ms reduced median time to the stage
+label from 35.5 to 27.0 ms and to the unstage label from 39.0 to 29.8 ms
+across 30 pairs per build. CPU load varied. The matching header can still
+precede the updated diff.
+
+The ten-sample headless check on `34d9b51` exited 0. Median stage and
+unstage including paint took 42.4 and 47.9 ms, unchanged poll 5.5 ms and
+forced refresh 44.3 ms. One startup after imports took 173.4 ms. These
+measurements exclude interpreter startup and imports.
+
+**Next measurements.** Separate interpreter startup, framework imports,
+UI construction and initial diff delivery. Profile the first visit to each
+file under sustained input and measure the cost of preparing long diffs.
+Investigate additional layout passes after the status label appears. Keep
+the writer lock, post-action checks and stale patch validation enabled.
+Full-checkpoint raw file reads need separate measurement on large trees.
