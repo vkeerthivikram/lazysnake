@@ -25,4 +25,4 @@ Tests run git for real in throwaway repos, plus headless Textual Pilot UI tests.
 
 ### CI
 
-- CI runs on every push over 8 jobs: ubuntu 3.11 to 3.14, macos 3.14, windows 3.14, lint, and build. Steps run under bash. First Windows or macOS failures after a change usually mean a timing or platform-assumption bug, not a flaky runner.
+- The [manual workflow](../../.github/workflows/ci.yml) runs eight jobs on dispatch. These cover Ubuntu 3.11 to 3.14, macOS 3.14, Windows 3.14, lint and build. Verify the run SHA before citing results for a commit. Steps run under bash. First Windows or macOS failures after a change usually mean a timing or platform-assumption bug, not a flaky runner.

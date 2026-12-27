@@ -36,6 +36,11 @@ uv run --locked python scripts/build_zipapp.py
 python3 dist/lazysnake.pyz -C /path/to/repo
 ```
 
+For faster startup, build with the same Python minor version you plan to
+run. For example, use `uv run --locked --python 3.12 python scripts/build_zipapp.py`
+for Python 3.12. Other supported versions can still run the archive using
+its bundled source. See the [startup measurements](docs/parity.md#python-versions-and-the-portable-archive).
+
 ## First commit
 
 1. Press `1` for Files. Move with `j` and `k` or the arrow keys. Press
