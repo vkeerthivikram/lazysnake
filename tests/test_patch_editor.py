@@ -265,3 +265,57 @@ async def test_editor_rejects_combined_file_mode_and_content_change(repo):
         pytest.skip("filesystem does not report executable-bit changes")
     with pytest.raises(ValueError, match="regular file"):
         editable_hunk_body(fd, fd.hunks[0])
+
+
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("stale", [False, True])
+async def test_external_hunk_edits_only_reviewed_index(
+    repo, eventually, tmp_path_factory, staged, stale, monkeypatch
+):
+    import shlex
+    import sys
+
+    path = repo.write("README.md", "work\n")
+    if staged:
+        repo.git("add", "README.md")
+    script = tmp_path_factory.mktemp("editor") / "hunk editor.py"
+    script.write_text(
+        "import sys\nfrom pathlib import Path\n"
+        "p=Path(sys.argv[1])\n"
+        "assert p.name == 'hunk.patch'\n"
+        "p.write_text(p.read_text().replace('+work', '+reviewed  ')"
+        ".replace('+initial', '+reviewed  '))\n",
+        newline="\n",
+    )
+    repo.git("config", "core.editor", shlex.join([sys.executable, str(script)]))
+    app = LazysnakeApp(Git(repo.root))
+    notes = []
+    monkeypatch.setattr(app, "notify", lambda text, **kw: notes.append(str(text)))
+    async with app.run_test() as pilot:
+        await _focus_diff(app, pilot, eventually)
+        await pilot.press("alt+e")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        assert str(script) in app.screen.prompt
+        await pilot.press("y")
+        await eventually(
+            lambda: (
+                isinstance(app.screen, PatchEditorScreen)
+                and "+reviewed  " in app.screen.editor.text
+            )
+        )
+        assert repo.git("show", ":README.md") == ("work\n" if staged else "initial\n")
+        await pilot.press("f2")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        if stale:
+            repo.write("README.md", "later\n")
+            repo.git("add", "README.md")
+        await pilot.press("y")
+        if stale:
+            await eventually(lambda: any("Diff changed" in note for note in notes))
+            assert repo.git("show", ":README.md") == "later\n"
+            assert path.read_bytes() == b"later\n"
+        else:
+            await eventually(lambda: repo.git("show", ":README.md") == "reviewed  \n")
+            assert path.read_bytes() == b"work\n"
+            await app.undo().wait()
+            assert repo.git("show", ":README.md") == ("work\n" if staged else "initial\n")

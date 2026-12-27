@@ -26,7 +26,7 @@ class PatchEditorActions:
         push_screen: Callable[..., Any]
         stage_patch: Callable[..., Any]
 
-    def edit_hunk(self) -> None:
+    def edit_hunk(self, *, external: bool = False) -> None:
         from lazysnake.ui.patch_editor import PatchEditorScreen
 
         dv = self.diff_view
@@ -34,13 +34,13 @@ class PatchEditorActions:
         item = self.files_panel.selected_item
         if (
             not dv.display
-            or dv.reverse
+            or (dv.reverse and not external)
             or fd is None
             or row is None
             or item is None
-            or item.key != (fd.path, False)
+            or item.key != (fd.path, dv.reverse)
             or item.entry.unmerged
-            or item.entry.worktree_status != "M"
+            or (item.entry.index_status if dv.reverse else item.entry.worktree_status) != "M"
         ):
             self.notify("Select an unstaged text hunk to edit.", severity="warning")
             return
@@ -49,15 +49,24 @@ class PatchEditorActions:
             return
         context = self.diff_context
         try:
-            screen = PatchEditorScreen(fd, fd.hunks[row.hunk_index], row.line_index)
+            from lazysnake.staging import index_preimage
+
+            hunk = fd.hunks[row.hunk_index]
+            source, selected = index_preimage(fd, hunk) if dv.reverse else (fd, hunk)
+            screen = PatchEditorScreen(source, selected, row.line_index)
+            screen.from_index = dv.reverse
         except ValueError as err:
             self.notify(str(err), severity="warning")
             return
 
+        reverse = dv.reverse
         self.push_screen(
-            screen, lambda result: self._stage_edit(fd, result.patch, context) if result else None
+            screen,
+            lambda result: self._stage_edit(fd, result.patch, context, reverse) if result else None,
         )
+        if external:
+            screen.call_after_refresh(screen.action_external)
 
     @work(exclusive=True, group="action")
-    async def _stage_edit(self, fd: FileDiff, patch: str, context: int) -> None:
-        await self.stage_patch(fd, patch, reverse=False, context=context)
+    async def _stage_edit(self, fd: FileDiff, patch: str, context: int, reverse: bool) -> None:
+        await self.stage_patch(fd, patch, reverse=reverse, context=context, index_preimage=reverse)

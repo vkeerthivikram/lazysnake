@@ -259,3 +259,22 @@ def _build_patch(
             fd, header_lines=[s for s in fd.header_lines if s.startswith(("--- ", "+++ "))]
         )
     return fd.to_patch(hunks)
+
+
+def index_preimage(fd: FileDiff, hunk: Hunk) -> tuple[FileDiff, Hunk]:
+    """Orient a staged hunk from index to HEAD so only the proposed result is editable."""
+    editable_hunk_body(fd, hunk)
+    kinds = {LineKind.ADDITION: LineKind.DELETION, LineKind.DELETION: LineKind.ADDITION}
+    lines = [
+        PatchLine(kinds.get(row.kind, row.kind), row.content, row.new_no, row.old_no)
+        for row in hunk.lines
+    ]
+    inverse = Hunk(
+        hunk.new_start,
+        hunk.new_count,
+        hunk.old_start,
+        hunk.old_count,
+        f"@@ -{hunk.new_start},{hunk.new_count} +{hunk.old_start},{hunk.old_count} @@",
+        lines=lines,
+    )
+    return replace(fd, hunks=[inverse]), inverse

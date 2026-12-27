@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, ClassVar
 
-from textual import events
+from textual import events, work
 from textual.app import ComposeResult
 from textual.binding import Binding, BindingType
 from textual.containers import Vertical
@@ -57,6 +58,7 @@ class PatchEditorScreen(ModalScreen[PatchEdit]):
 
     AUTO_FOCUS = "#patch-body"
     BINDINGS: ClassVar[list[BindingType]] = [
+        Binding("f4", "external", "External editor", priority=True),
         Binding("escape", "cancel", "Cancel", priority=True),
         Binding("ctrl+s,f2", "submit", "Review", priority=True),
     ]
@@ -73,6 +75,7 @@ class PatchEditorScreen(ModalScreen[PatchEdit]):
 
     def __init__(self, fd: FileDiff, hunk: Hunk, line: int | None) -> None:
         super().__init__()
+        self.from_index = False
         self.fd = fd
         self.hunk = hunk
         body = editable_hunk_body(fd, hunk)
@@ -85,8 +88,10 @@ class PatchEditorScreen(ModalScreen[PatchEdit]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="patch-box") as box:
-            box.border_title = "Edit hunk · index only"
-            box.border_subtitle = "F2 / Ctrl+S  Review    Esc  Cancel"
+            box.border_title = (
+                "Edit staged hunk · index to HEAD" if self.from_index else "Edit hunk · index only"
+            )
+            box.border_subtitle = "F4 External    F2 / Ctrl+S  Review    Esc  Cancel"
             h = self.hunk
             yield Label(
                 f"@@ -{h.old_start},{h.old_count} +{h.new_start},{h.new_count} @@"
@@ -110,6 +115,39 @@ class PatchEditorScreen(ModalScreen[PatchEdit]):
         if self.error.content:
             self.error.update("")
 
+    @work(exclusive=True, group="hunk-command")
+    async def action_external(self) -> None:
+        from lazysnake.git.commit_review import editor_command
+        from lazysnake.git.runner import GitError
+
+        try:
+            command = await editor_command(self.app.git)
+        except GitError as err:
+            self.error.update(str(err))
+            return
+        if self.app.screen is self:
+            self.app.confirm(
+                f"Edit a temporary hunk with {shlex.join(command)}?\n"
+                "Run only a trusted editor. Review the result before updating the index.",
+                lambda: self._external(command),
+            )
+
+    @work(exclusive=True, group="hunk-editor")
+    async def _external(self, command: list[str]) -> None:
+        from lazysnake.ui.commit_flow import edit_temporary
+
+        initial = self.editor.text
+        text = await edit_temporary(self.app, command, initial + "\n", patch=True)
+        if text is None or self.app.screen is not self or self.editor.text != initial:
+            return
+        try:
+            check_edit_text(text)
+        except ValueError as err:
+            self.error.update(str(err))
+            return
+        self.editor.load_text(text.removesuffix("\n"))
+        self.editor.focus()
+
     def action_submit(self) -> None:
         body = self.editor.text
         try:
@@ -121,7 +159,7 @@ class PatchEditorScreen(ModalScreen[PatchEdit]):
         added = sum(row.startswith("+") for row in rows)
         removed = sum(row.startswith("-") for row in rows)
         self.app.confirm(
-            f"Stage edited hunk in {self.fd.path!r} (+{added} -{removed})?\n"
+            f"Update index with edited hunk in {self.fd.path!r} (+{added} -{removed})?\n"
             "Your working file will stay unchanged.",
             lambda: self.dismiss(PatchEdit(patch)),
         )

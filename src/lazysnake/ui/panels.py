@@ -1612,6 +1612,7 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
         ("stage_line", "stage line"),
         ("discard", "discard hunk or selection"),
         ("edit_hunk", "edit unstaged hunk"),
+        ("external_hunk", "edit index hunk externally"),
         ("mark_lines", "select lines"),
         ("next_hunk", "next hunk"),
         ("previous_hunk", "previous hunk"),
@@ -2122,6 +2123,9 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
 
     def action_edit_hunk(self) -> None:
         self.app.edit_hunk()
+
+    def action_external_hunk(self) -> None:
+        self.app.edit_hunk(external=True)
 
     def action_scroll_left(self) -> None:
         self.scroll_relative(x=-24, animate=False)

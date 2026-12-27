@@ -40,19 +40,19 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | [Input prompt](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L188-L189) | 2 | 188-189 | — | — |
 | [Local branches](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L195-L222) | 28 | 195-222 | — | — |
 | [Main panel (merging)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L228-L241) | 14 | 228-235, 238-241 | 236-237 | — |
-| [Main panel (normal)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L247-L273) | 27 | 247-254, 256-273 | 255 | — |
+| [Main panel (normal)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L247-L273) | 27 | 247-273 | — | — |
 | [Menu](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L279-L281) | 3 | 279-281 | — | — |
 | [Reflog](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L287-L303) | 17 | 287-303 | — | — |
 | [Remote branches](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L309-L324) | 16 | 309-324 | — | — |
 | [Remotes](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L330-L337) | 8 | 330-337 | — | — |
-| [Secondary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L343-L367) | 25 | 343-348, 350-367 | 349 | — |
+| [Secondary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L343-L367) | 25 | 343-367 | — | — |
 | [Stash](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L373-L382) | 10 | 373-382 | — | — |
 | [Status](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L388-L393) | 6 | 388-393 | — | — |
 | [Sub-commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L399-L417) | 19 | 399-417 | — | — |
 | [Submodules](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L423-L431) | 9 | 423-431 | — | — |
 | [Tags](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L437-L449) | 13 | 437-449 | — | — |
 | [Worktrees](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L455-L460) | 6 | 455-460 | — | — |
-| **Total** | 342 | 323 | 19 | 0 |
+| **Total** | 342 | 325 | 17 | 0 |
 
 ## Local behavior and evidence
 
@@ -149,7 +149,9 @@ lines if no close match exists or the selection needs over 4,096 comparisons.
 `Alt+Left` returns from the highlighted commit line. `Alt+Right` revisits it from
 the same selection until the patch or HEAD changes. This covers one return trip.
 Copy lines, search or commit. `e` edits eligible unstaged hunks inside
-the app. `E` edits the working file externally. Whitespace filtering is read-only.
+the app. `Alt+E` opens a temporary hunk body in the configured editor on either
+side. The staged side starts from the index and proposes HEAD. F2 reviews
+the result before applying only to the index. `E` edits the working file externally. Whitespace filtering is read-only.
 Whole-file context falls back on oversized input. Sidebar jumps use panel selections.
 The three commit alternatives under Files work here too. `Alt+O` links verified HEAD
 lines. `a` switches persistent hunk/line mode for Space and discard. `u` displays

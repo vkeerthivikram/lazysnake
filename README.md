@@ -130,6 +130,7 @@ in Branches and press `r` to review the rebase.
 | Diff `/`, `Alt+N` / `Alt+P` | Find literal text, then jump to the next / previous match across pages. Search ignores case and wraps |
 | Diff `d` | Review and discard the current hunk or the lines marked with `v` |
 | Diff `e` | Edit an unstaged hunk before applying it to the index |
+| Diff `Alt+E` | Review an external hunk edit on either side. F4 reopens the temporary patch in the configured Git editor |
 | Diff `[` / `]`, `H` / `L` | Decrease / increase context, scroll left / right |
 
 A path with both staged and unstaged changes has two entries. Check the
@@ -143,7 +144,10 @@ and press `d`. An unstaged discard leaves the index alone. A staged discard
 removes the selection from both the index and the working file. Unstage
 renames and files with additional unstaged edits before doing this.
 
-**Edit a hunk.** In an unstaged diff, press `e` to edit the patch that
+**Edit a hunk.** With `Alt+E`, the external editor receives only the hunk body.
+On the staged side, minus lines are from the index and plus lines propose
+restoring HEAD. Check the result in the built-in editor before pressing F2.
+In an unstaged diff, press `e` to edit the patch that
 will go into the index. Change or remove `+` lines. Replace a `-` with a
 space to retain that original line. Keep all original text and context in
 order. Press `F2` or `Ctrl+S` to review and `y` to stage the edit. This

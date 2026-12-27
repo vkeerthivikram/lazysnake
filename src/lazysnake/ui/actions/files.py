@@ -139,9 +139,11 @@ class FilesActions:
         if await read_file_diff(self.git, fd.path, staged, context) != [fd]:
             raise GitError(["apply"], 1, "", "Diff changed. Review the refreshed file.")
 
-    async def stage_patch(self, fd: FileDiff, patch: str, *, reverse: bool, context: int) -> bool:
+    async def stage_patch(
+        self, fd: FileDiff, patch: str, *, reverse: bool, context: int, index_preimage: bool = False
+    ) -> bool:
         args = ["apply", "--cached", "--whitespace=nowarn"]
-        if reverse:
+        if reverse and not index_preimage:
             args.append("--reverse")
         ok: bool = await self.mutate(
             "partial stage",
@@ -150,7 +152,7 @@ class FilesActions:
             input=patch,
             prepare=lambda: self._verify_diff(fd, reverse, context),
             refresh_on_error=True,
-            success="Unstaged" if reverse else "Staged",
+            success="Updated index" if index_preimage else "Unstaged" if reverse else "Staged",
         )
         return ok
 

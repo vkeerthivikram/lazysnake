@@ -230,6 +230,7 @@ DEFAULT_KEYS: dict[str, dict[str, str]] = {
         "stage_line": "l",
         "discard": "d",
         "edit_hunk": "e",
+        "external_hunk": "alt+e",
         "mark_lines": "v",
         "next_hunk": "n",
         "previous_hunk": "N",

@@ -16,7 +16,7 @@ from textual.screen import ModalScreen
 from textual.widgets import OptionList
 
 from lazysnake.git.commit_review import CommitReview, FixupTarget, editor_command, fixup_targets
-from lazysnake.git.runner import GitError, start_process
+from lazysnake.git.runner import GitError, start_process, terminate_process
 from lazysnake.ui.modals import CommitScreen
 
 if TYPE_CHECKING:
@@ -136,9 +136,16 @@ async def _edit(app: LazysnakeApp, review: CommitReview, command: list[str]) -> 
 
 
 async def edit_message(app: LazysnakeApp, command: list[str], initial: str = "") -> str | None:
+    text = await edit_temporary(app, command, initial)
+    return text.strip() if text is not None else None
+
+
+async def edit_temporary(
+    app: LazysnakeApp, command: list[str], initial: str, *, patch: bool = False
+) -> str | None:
     try:
         with tempfile.TemporaryDirectory(prefix="lazysnake-editor-") as folder:
-            filename = Path(folder) / "COMMIT_EDITMSG"
+            filename = Path(folder) / ("hunk.patch" if patch else "COMMIT_EDITMSG")
             filename.write_text(initial, encoding="utf-8", newline="\n")
             # Return the terminal to Textual before reporting any launch or
             # cancellation errors. The editor never holds the index lock.
@@ -154,21 +161,23 @@ async def edit_message(app: LazysnakeApp, command: list[str], initial: str = "")
                     try:
                         code = await proc.wait()
                     except asyncio.CancelledError:
-                        if proc.returncode is None:
-                            proc.kill()
-                        await proc.wait()
+                        await terminate_process(proc)
                         raise
                 except (OSError, asyncio.CancelledError) as err:
                     problem = err
             if problem is not None:
                 raise problem
             if code:
-                app.notify(f"Editor exited {code}. Commit cancelled.", severity="warning")
+                app.notify(f"Editor exited {code}. Edit cancelled.", severity="warning")
                 return None
             if filename.is_symlink() or not filename.is_file() or filename.stat().st_size > 1048576:
-                raise OSError("Expected a regular message file up to 1 MiB.")
-            message = filename.read_text(encoding="utf-8").strip()
+                raise OSError("Expected a regular editor file up to 1 MiB.")
+            with filename.open("rb") as stream:
+                data = stream.read(1048577)
+            if len(data) > 1048576:
+                raise OSError("Editor file exceeds 1 MiB.")
+            message = data.decode("utf-8").replace("\r\n", "\n")
     except (OSError, UnicodeError, SuspendNotSupported) as err:
-        app.notify(f"Could not edit the commit message: {err}", severity="error")
+        app.notify(f"Could not edit the temporary file: {err}", severity="error")
         return None
     return message
