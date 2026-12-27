@@ -130,7 +130,9 @@ Alt+Left and Alt+Right revisit selections by path. In Files and Diff, `C`
 opens a temporary message in the Git editor, `Alt+H` reviews a commit that skips
 pre-commit and commit-msg hooks, and `Alt+X` suggests fixup targets from staged lines or
 recent path history. `g` and `Alt+R` review reset to upstream and HEAD. `O`
-requests a browser for a local file URI. The platform file association may differ.
+uses the desktop file association for common documents and media after
+confirmation. Scripts, unknown extensions and symlinks are excluded. See
+[viewer](../src/lazysnake/ui/file_options.py).
 
 Code [actions/files](../src/lazysnake/ui/actions/files.py), [panels](../src/lazysnake/ui/panels.py),
 [commit flow](../src/lazysnake/ui/commit_flow.py) · Tests [diff tools](../tests/test_diff_tools.py),
@@ -175,7 +177,7 @@ Code [panels](../src/lazysnake/ui/panels.py) · Tests [diff tools](../tests/test
 **Main panel (merging).** Step between conflict blocks, files and sides. Resolve either
 or both sides, undo or redo a choice, preview, edit externally and stage. `i` locates
 origins when the selected side matches a unique block and its commit can be verified.
-Alt+Left and Alt+Right revisit blocks. `O` opens the working file URI, with the
+Alt+Left and Alt+Right revisit blocks. `O` opens the working document, with the
 same limitations as Files. Selecting exact originating lines remains incomplete.
 
 Code [conflicts](../src/lazysnake/ui/conflicts.py),
@@ -184,7 +186,7 @@ Code [conflicts](../src/lazysnake/ui/conflicts.py),
 [conflict editor](../tests/test_conflict_editor.py), [snapshot undo](../tests/test_snapshot_undo.py)
 
 **Commit files.** Filter paths, fold folders, copy paths and patches or include selected
-files in a patch. `o` previews the historical file internally. `e` edits the current
+files in a patch. `o` previews the historical file internally and `O` opens the current document with the Files restrictions. `e` edits the current
 tracked file. `D` runs a configured diff tool. `r` restores an eligible clean or absent
 path without changing the index and uses the older version for deletions. In a single
 commit, `d` reviews removal of selected file changes and replays later commits.

@@ -402,3 +402,25 @@ async def test_cancel_resolution_restores_only_unchanged_unmerged_file(
             assert conflicted.read_bytes() == file.resolve(choices)
         else:
             assert conflicted.read_bytes() == file.original
+
+
+async def test_open_conflict_document_preserves_markers(repo, conflicted, eventually, monkeypatch):
+    from lazysnake.ui import file_options
+
+    opened = []
+
+    async def capture(path):
+        opened.append(path)
+
+    monkeypatch.setattr(file_options, "open_document", capture)
+    before = conflicted.read_bytes()
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.files_panel.selected_item.entry.unmerged)
+        await pilot.press("enter")
+        await eventually(lambda: isinstance(app.screen, ConflictScreen))
+        await pilot.press("O")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        await pilot.press("y")
+        await eventually(lambda: opened == [conflicted.resolve()])
+        assert conflicted.read_bytes() == before

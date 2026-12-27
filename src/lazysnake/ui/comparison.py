@@ -26,6 +26,7 @@ class ComparisonScreen(PatchScreen):
         ("Y", "copy_object", "Copy revision:path"),
         ("P", "copy_patch", "Copy file patch"),
         ("m", "message", "Commit message"),
+        ("O", "open_default", "Open current working file"),
         ("o", "open_blob", "Toggle historical file preview"),
         ("e", "edit_worktree", "Edit current working file"),
         ("D", "difftool", "External diff"),
@@ -54,7 +55,7 @@ class ComparisonScreen(PatchScreen):
             "d mode  R reverse" if head else "d discard from commit  s split HEAD"
         )
         hint += "  / filter  ` tree  -/= fold  r restore  D tool  Alt+O links"
-        hint += "  o file  e edit current  y path  Y object  P patch  h history  b blame  m message"
+        hint += "  o file  O open  e edit  y path  Y object  P patch  h history  b blame  m message"
         super().__init__(git, display_text(title[:200]), hint)
         self.target = target
         self.head = head
@@ -383,6 +384,12 @@ class ComparisonScreen(PatchScreen):
             self.preview_file = not self.preview_file
             self._previewing = None
             self._select()
+
+    def action_open_default(self) -> None:
+        from lazysnake.ui.file_options import request_open
+
+        if row := self.selected:
+            request_open(self.app, row.path)
 
     def action_edit_worktree(self) -> None:
         if row := self.selected:

@@ -227,3 +227,34 @@ async def test_difftool_scopes_staged_and_unstaged_literal_paths(repo):
     await tool.run(git, ("[x]",), True, None)
     await tool.run(git, ("[x]",), False, None)
     assert (repo.root / "output").read_bytes() == b"original\nstaged\nstaged\nworktree\n"
+
+
+@pytest.mark.parametrize("history", [True, False])
+async def test_open_confirmed_document_and_reject_late_replacement(
+    repo, eventually, monkeypatch, history
+):
+    from lazysnake.ui import file_options
+
+    opened = []
+
+    async def capture(path):
+        opened.append(path)
+
+    monkeypatch.setattr(file_options, "open_document", capture)
+    repo.write("README.md", "changed\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.files_panel.selected_item)
+        screen = await _browser(app, pilot, eventually) if history else app.screen
+        await pilot.press("O")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        assert not opened
+        await pilot.press("y")
+        await eventually(lambda: opened == [repo.root.resolve() / "README.md"])
+        await pilot.press("O")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        repo.write("README.md", "changed after review\n")
+        await pilot.press("y")
+        await eventually(lambda: app.screen is screen)
+        await app.workers.wait_for_complete()
+        assert len(opened) == 1

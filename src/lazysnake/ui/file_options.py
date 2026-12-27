@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import webbrowser
+import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lazysnake.git.comparison import resolve_commit
@@ -47,24 +48,81 @@ def request_file_reset(app: LazysnakeApp, *, upstream: bool) -> None:
     app.run_worker(review(), group="reset-target", exclusive=True)
 
 
+async def open_document(target: Path) -> None:
+    """Use the desktop file association without invoking a command shell."""
+    from lazysnake.git.runner import run_helper
+
+    startfile = getattr(os, "startfile", None)
+    if startfile is not None:
+        await asyncio.to_thread(startfile, str(target))
+        return
+    opener = "/usr/bin/xdg-open" if Path("/usr/bin/xdg-open").exists() else "/usr/bin/open"
+    await run_helper(opener, str(target))
+
+
 def request_open(app: LazysnakeApp, path: str) -> None:
     root = app.git.repo_root.resolve()
     try:
         target = (root / path).resolve(strict=True)
-        if not target.is_relative_to(root) or not target.is_file():
+        if (
+            not target.is_relative_to(root)
+            or target != root / path
+            or not target.is_file()
+            or not path.isprintable()
+            or ".git" in path.casefold().split("/")
+            or target.suffix.casefold()
+            not in {
+                ".txt",
+                ".md",
+                ".rst",
+                ".csv",
+                ".json",
+                ".yaml",
+                ".yml",
+                ".toml",
+                ".ini",
+                ".xml",
+                ".log",
+                ".diff",
+                ".patch",
+                ".pdf",
+                ".png",
+                ".jpg",
+                ".jpeg",
+                ".bmp",
+                ".gif",
+                ".webp",
+                ".mp3",
+                ".mp4",
+                ".wav",
+                ".mov",
+                ".webm",
+            }
+        ):
             raise ValueError
+        reviewed = target.stat()
     except (OSError, RuntimeError, ValueError):
-        app.notify("Choose a regular file inside this repository.", severity="warning")
+        app.notify("Choose a regular document inside this repository.", severity="warning")
         return
 
     async def launch() -> None:
         try:
-            if target.resolve(strict=True) != target or not target.is_file():
+            current = target.stat()
+            if (
+                target.resolve(strict=True) != target
+                or not target.is_file()
+                or not os.path.samestat(current, reviewed)
+                or current.st_mtime_ns != reviewed.st_mtime_ns
+                or current.st_size != reviewed.st_size
+            ):
                 raise ValueError
-            if await asyncio.to_thread(webbrowser.open, target.as_uri()):
-                return
-        except (OSError, RuntimeError, ValueError, webbrowser.Error):
+            await open_document(target)
+            return
+        except (OSError, RuntimeError, ValueError):
             pass
         app.notify("Could not open this file.", severity="error")
 
-    app.confirm(f"Open {target} in the system viewer?", lambda: app.run_worker(launch()))
+    app.confirm(
+        f"Open {target} in its default application? Only open trusted files.",
+        lambda: app.run_worker(launch()),
+    )

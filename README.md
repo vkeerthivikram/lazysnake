@@ -106,6 +106,7 @@ in Branches and press `r` to review the rebase.
 | Backtick | Toggle between the flat file list and the folder tree |
 | Tree `←` / `→`, `Enter`, `-` / `=` | Move to a parent or child, toggle a folder, collapse / expand all folders |
 | `Enter` | Open the diff, preview an untracked file, resolve a conflict or enter a submodule |
+| `O` | Open a trusted working document in its default application. Also available in commit files and conflicts. Restricted to common text, image, audio, video and PDF formats |
 | `c` / `A` | Commit / amend with the existing message prefilled |
 | `C` / `Alt+H` / `Alt+X` | Commit with the Git editor / review skipping hooks / find a fixup target |
 | `g` / `Alt+R` | Review resetting to the upstream commit / current HEAD |
