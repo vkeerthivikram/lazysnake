@@ -899,3 +899,24 @@ per build. Median CPU fell from 30.98 to 29.76 ms for stage and from
 34.27 to 31.31 ms for unstage. These exclude child CPU and are separate
 from the terminal timings. Status still needs a Git read and a Textual
 frame after publication.
+
+### Cancellable untracked formatting after `037e617`
+
+Reading a file in a thread still left tab expansion, control escaping and
+width calculation on the UI thread. The same worker now does both jobs,
+checking cancellation between retained rows. Printable ASCII tabs use
+eight-column stops including the line number. Wide text still uses Rich.
+[Tests](../tests/test_fixes.py) cover navigation during formatting, stopping
+mid-file, width, controls and stale links.
+
+A separate CPU diagnostic ran the old and new formatters in ABBA order
+on Python 3.14.11. Each process formatted 2,000 rows, numbered 0 through
+1,999, with five fields (`rowN`, `demo`, `alpha`, `beta`, `end`) and a reported
+total of 100,000 lines. Measured `time.process_time()` around formatting
+and calculating the maximum display width, discarding one warm-up then
+retaining five samples per separator in each process. Output digests
+and widths matched (39 cells with spaces, 51 with tabs). Median CPU for
+ten samples per build fell from 155.16 to 16.70 ms for tab-separated text
+and 13.11 to 7.75 ms with spaces. This excludes file I/O and terminal output.
+Use `--untracked-lines 100000 --untracked-tabs` for the separate terminal
+comparison. The benchmark also checks final porcelain status and lock cleanup.

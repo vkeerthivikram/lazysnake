@@ -449,7 +449,10 @@ Each client gets its own disposable copy of the same 500-commit fixture.
 Set `--commits` and `--extra-files` to test deeper history or a larger index.
 Startup ends at the first changed line printed. Each Space press has two
 endpoints, the index change and output of the new staging status label.
-The script checks file contents separately.
+The script checks file contents, the final repository status and index
+lock cleanup outside the timing window. Use `--untracked-lines 100000`
+to switch between a one-line untracked file and a large one. Add
+`--untracked-tabs` to use five tab-separated columns.
 Add `--navigation` to time `j` and `k` until the new diff reaches the terminal.
 Use `--long-diff` with either benchmark to exercise an 81-line insertion.
 

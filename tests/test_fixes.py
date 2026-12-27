@@ -878,3 +878,67 @@ def test_preview_accepts_linked_checkout_and_shows_leaf_link_only(tmp_path):
     assert read(checkout, "link", Event()) == ([f"→ {(root / 'link').readlink()}"], 1)
     for invalid in ("", "../outside", str(other)):
         assert read(checkout, invalid, Event()) == (["(unsafe path)"], 1)
+
+
+async def test_untracked_formatting_yields_to_navigation(repo, monkeypatch, eventually):
+    from threading import Event, get_ident
+
+    owner = get_ident()
+    entered, cancelled = Event(), Event()
+    initial = views_module.render_untracked
+    calls = []
+
+    def delayed(name, lines, **options):
+        if name == "a":
+            calls.append(get_ident())
+            entered.set()
+            if get_ident() != owner and options["stop"].wait(15):
+                cancelled.set()
+        return initial(name, lines, **options)
+
+    monkeypatch.setattr(views_module, "render_untracked", delayed)
+    repo.write("a", "bulk\n" * 1000)
+    repo.write("b", "next 界\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test() as pilot:
+        await eventually(entered.is_set)
+        assert owner not in calls
+        await pilot.press("j")
+        await eventually(cancelled.is_set)
+        await eventually(lambda: "next 界" in _log_text(app.main_view))
+        assert "bulk" not in _log_text(app.main_view)
+
+
+@pytest.mark.parametrize(
+    ("name", "lines", "total"),
+    [
+        ("title" * 20, [], 0),
+        ("x", ["界" * 41 + "\twide", "\t" * 20, "a\t\tb\t"], 3),
+        ("x", [""] * MAX_RENDER_LINES, MAX_RENDER_LINES + 20),
+    ],
+)
+def test_untracked_worker_width_includes_tabs_title_and_omission_notice(name, lines, total):
+    from rich.cells import cell_len
+
+    preview = render_untracked(name, lines, total_lines=total)
+    assert preview.width == max(map(cell_len, preview.plain.splitlines()))
+    assert "\t" not in preview.plain
+
+
+def test_untracked_formatting_stops_between_retained_lines(monkeypatch):
+    from threading import Event
+
+    stop = Event()
+    seen = []
+    original = diff_render_module._display_line
+
+    def interrupt(line):
+        seen.append(line)
+        if line == "first":
+            stop.set()
+        return original(line)
+
+    monkeypatch.setattr(diff_render_module, "_display_line", interrupt)
+    preview = render_untracked("name", ["first", "obsolete"], stop=stop)
+    assert seen == ["name", "first"]
+    assert not preview.rows

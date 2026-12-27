@@ -1687,6 +1687,7 @@ class MainView(ScrollView, can_focus=True):
         if isinstance(renderable, UntrackedPreview):
             self.locations = {}
             self._rows = renderable.rows
+            width = renderable.width
         else:
             self.locations = preview_locations(renderable)
             renderable.expand_tabs()
@@ -1695,8 +1696,8 @@ class MainView(ScrollView, can_focus=True):
                 renderable = Text.assemble(renderable, end=renderable.end)
             segments = renderable.render(self.app.console, end=renderable.end)
             self._rows = list(Segment.split_lines(segments))
+            width = max((sum(seg.cell_length for seg in row) for row in self._rows), default=0)
         self._strips.clear()
-        width = max((sum(seg.cell_length for seg in row) for row in self._rows), default=0)
         self.virtual_size = Size(width, len(self._rows))
         self.scroll_home(animate=False, immediate=True)
         self.refresh()

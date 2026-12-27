@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 from collections.abc import Sequence
 from dataclasses import dataclass
+from threading import Event
 
 from rich.segment import Segment
 from rich.style import Style
@@ -153,6 +154,7 @@ class UntrackedPreview:
     """Physical lines ready for the non-wrapping preview."""
 
     rows: list[list[Segment]]
+    width: int
 
     @property
     def plain(self) -> str:
@@ -166,7 +168,11 @@ def _display_line(value: str) -> str:
 
 
 def render_untracked(
-    path: str, content: str | Sequence[str], *, total_lines: int | None = None
+    path: str,
+    content: str | Sequence[str],
+    *,
+    total_lines: int | None = None,
+    stop: Event | None = None,
 ) -> UntrackedPreview:
     """Build bounded, independently styled rows without a multi-line span sort."""
     if isinstance(content, str):
@@ -185,22 +191,32 @@ def render_untracked(
         [Segment(title.plain, Style.parse(FILE_HEADER))],
         [Segment(f"@@ -0,0 +1,{total} @@", Style.parse(HEADER))],
     ]
+    width = max(row[0].cell_length for row in rows)
     number, addition = Style.parse("dim"), Style.parse(ADD)
     for no, line in enumerate(lines, start=1):
+        if stop is not None and stop.is_set():
+            return UntrackedPreview([], 0)
         if no > MAX_RENDER_LINES:
             break
         prefix = f" {'':4} {num_column(no)} "
         body = "+" + _display_line(line.rstrip("\r\n"))
         if "\t" in body:
             # Tab stops include the number column and wide characters.
-            text = Text(prefix + body)
-            text.expand_tabs()
-            body = text.plain[len(prefix) :]
-        rows.append([Segment(prefix, number), Segment(body, addition)])
+            if body.isascii():
+                body = (prefix + body).expandtabs(8)[len(prefix) :]
+            else:
+                text = Text(prefix + body)
+                text.expand_tabs()
+                body = text.plain[len(prefix) :]
+        added = Segment(body, addition)
+        width = max(width, len(prefix) + added.cell_length)
+        rows.append([Segment(prefix, number), added])
     if total > MAX_RENDER_LINES:
-        rows.append([Segment(_cap_note(total - MAX_RENDER_LINES), Style.parse(NOTE))])
+        note = Segment(_cap_note(total - MAX_RENDER_LINES), Style.parse(NOTE))
+        rows.append([note])
+        width = max(width, note.cell_length)
     rows.append([])
-    return UntrackedPreview(rows)
+    return UntrackedPreview(rows, width)
 
 
 def append_patch_line(out: Text, pl: PatchLine, renderer: str, *, end: str = "\n") -> None:

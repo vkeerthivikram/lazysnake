@@ -10,7 +10,8 @@ With --navigation the fixture has two edited files, and j/k
 times include the next diff's unique changed text reaching the terminal.
 With --walk, j visits previously unseen tracked files before k retraces the path.
 With --untracked-lines N, j previews a new file with N lines and k returns
-to a one-line new file. With --burst each direction is sent in a single write.
+to a one-line new file. Add --untracked-tabs to render tab-separated columns.
+With --burst each direction is sent in a single write.
 Timings include all navigation keys through the destination diff. No existing repository,
 personal Git config or remote is used.
 """
@@ -115,6 +116,7 @@ async def measure(
     walk: bool = False,
     burst: bool = False,
     untracked_lines: int = 0,
+    untracked_tabs: bool = False,
     commits: int = 500,
     extra_files: int = 0,
 ) -> dict[str, list[float]]:
@@ -138,7 +140,8 @@ async def measure(
     if untracked_lines:
         await git.run("restore", "--", "sample.txt")
         changed[repo / "a-new.txt"] = b"ZZZZZZ\n"
-        changed[repo / "b-new.txt"] = b"Edited\n" + b"new line\n" * (untracked_lines - 1)
+        row = b"row\tdemo\talpha\tbeta\tend\n" if untracked_tabs else b"new line\n"
+        changed[repo / "b-new.txt"] = b"Edited\n" + row * (untracked_lines - 1)
         for path, data in changed.items():
             path.write_bytes(data)
         samples = {"startup": [], "next": [], "previous": []}
@@ -155,6 +158,8 @@ async def measure(
     elif navigation:
         (repo / "revision.txt").write_text("ZZZZZZ\n", newline="\n")
         samples = {"startup": [], "next": [], "previous": []}
+    status_args = ("status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z")
+    initial_status = await git.run(*status_args)
     master, slave = os.openpty()
     tty = Terminal(master)
     proc = None
@@ -173,7 +178,7 @@ async def measure(
         finally:
             os.close(slave)
         initial = b"ZZZZZZ" if navigation else b"Edited"
-        markers = [data.rstrip() for data in changed.values()]
+        markers = [data.rstrip() for data in changed.values()] if walk else []
         while not tty.poll(0.05, markers[0] if walk else initial):
             if perf_counter() - start > 8 or proc.poll() is not None:
                 raise RuntimeError(f"{command[0]} did not render the changed line")
@@ -242,6 +247,8 @@ async def measure(
                 repo / "sample.txt"
             ).read_bytes() != modified.encode():
                 raise RuntimeError("Navigation modified the worktree")
+        if index.with_name("index.lock").exists() or await git.run(*status_args) != initial_status:
+            raise RuntimeError("Session left an index lock or changed the repository status")
         return samples
     finally:
         os.close(master)
@@ -268,7 +275,10 @@ def main() -> None:
     parser.add_argument(
         "--untracked-lines", type=int, default=0, help="preview two new files, second with N lines"
     )
+    parser.add_argument("--untracked-tabs", action="store_true", help="use tab-separated rows")
     args = parser.parse_args()
+    if args.untracked_tabs and args.untracked_lines < 2:
+        parser.error("--untracked-tabs needs --untracked-lines of at least 2")
     if args.untracked_lines:
         if args.long_diff or args.walk or args.burst or not 1 <= args.untracked_lines <= 1000000:
             parser.error("--untracked-lines needs 1-1000000 lines and its own navigation fixture")
@@ -289,6 +299,8 @@ def main() -> None:
     print(f"125x42, {args.commits} commits, {args.extra_files + 2} tracked files")
     if args.untracked_lines:
         print(f"Two untracked files with 1 and {args.untracked_lines} lines")
+        if args.untracked_tabs:
+            print("Five tab-separated columns after the marker")
     lazygit = shutil.which(args.lazygit)
     if not lazygit:
         parser.error("LazyGit executable not found. Supply --lazygit PATH")
@@ -321,6 +333,7 @@ def main() -> None:
                             walk=args.walk,
                             burst=args.burst,
                             untracked_lines=args.untracked_lines,
+                            untracked_tabs=args.untracked_tabs,
                             commits=args.commits,
                             extra_files=args.extra_files,
                         )

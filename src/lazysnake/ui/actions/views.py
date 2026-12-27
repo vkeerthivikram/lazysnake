@@ -25,6 +25,7 @@ from lazysnake.git.log import parse_log
 from lazysnake.git.runner import Git, GitError
 from lazysnake.ui.diff_render import (
     MAX_RENDER_LINES,
+    UntrackedPreview,
     render_branch_view,
     render_commit,
     render_file_diffs,
@@ -295,18 +296,16 @@ class MainViewMixin:
             elif entry.untracked:
                 stop = Event()
                 try:
-                    content, total_lines = await asyncio.to_thread(
-                        _read_untracked_preview, self.git.repo_root, entry.path, stop
+                    preview = await asyncio.to_thread(
+                        _untracked_preview, self.git.repo_root, entry.path, stop
                     )
-                except OSError:
-                    content, total_lines = ["(unreadable or binary)"], 1
                 finally:
                     # Cancelling to_thread doesn't stop an in-progress file scan.
                     stop.set()
                 self.diff_view.invalidate()
                 self.diff_view.display = False
                 self.main_view.display = True
-                self.main_view.show(render_untracked(entry.path, content, total_lines=total_lines))
+                self.main_view.show(preview)
             else:
                 if self.hide_whitespace:
                     files = await _read_patch(
@@ -563,6 +562,16 @@ class MainViewMixin:
 MAX_UNTRACKED_LINE_CHARS = 4096
 
 
+def _untracked_preview(root: Path, name: str, stop: Event) -> UntrackedPreview:
+    # Escaping controls, expanding tabs and measuring wide text can take
+    # longer than the scan itself. Keep both in the same cancellable job.
+    try:
+        lines, total = _read_untracked_preview(root, name, stop)
+    except OSError:
+        lines, total = ["(unreadable or binary)"], 1
+    return render_untracked(name, lines, total_lines=total, stop=stop)
+
+
 def _read_untracked_preview(root: Path, name: str, stop: Event) -> tuple[list[str], int]:
     """Retain bounded preview data while scanning for the exact file line count."""
     # A status row can outlive its directory. Resolve the worktree root
@@ -582,7 +591,7 @@ def _read_untracked_preview(root: Path, name: str, stop: Event) -> tuple[list[st
         return ["(not a regular file)"], 1
     lines: list[str] = []
     total = 0
-    with path.open("r", errors="replace") as stream:
+    with path.open("r", encoding="utf-8", errors="replace") as stream:
         while len(lines) < MAX_RENDER_LINES and not stop.is_set():
             first = stream.readline(MAX_UNTRACKED_LINE_CHARS + 1)
             if not first:
