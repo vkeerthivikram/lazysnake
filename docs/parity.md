@@ -447,6 +447,9 @@ with the same Git executable.
   preview. Both clients start on the first file in a flat two-file list.
   Use `--navigation --long-diff` to alternate between a one-line change and
   an 81-line insertion. Keep the next and previous samples separate.
+  Use `--walk --reps 10` for 11 edited tracked files in a flat list.
+  Ten j presses visit ten new files, then ten k presses retrace the path.
+  This includes ordinary polling and eviction of older previews.
 - [Headless](../scripts/benchmark_actions.py) measures LazySnake after imports.
   Staging and forced refresh timings include the subsequent Textual paint.
   Use these to investigate UI latency separately from the terminal results.

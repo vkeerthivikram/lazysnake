@@ -8,6 +8,7 @@ reaches the terminal. These measure the first matching output, not a complete
 screen paint. Verification and settling remain outside the action timings.
 With --navigation the fixture has two edited files, and j/k
 times include the next diff's unique changed text reaching the terminal.
+With --walk, j visits previously unseen tracked files before k retraces the path.
 No existing repository, personal Git config or remote is used.
 """
 
@@ -108,6 +109,7 @@ async def measure(
     navigation: bool = False,
     long_diff: bool = False,
     *,
+    walk: bool = False,
     commits: int = 500,
     extra_files: int = 0,
 ) -> dict[str, list[float]]:
@@ -127,7 +129,18 @@ async def measure(
         raise RuntimeError("Unexpected fixture file count")
     samples: dict[str, list[float]] = {"startup": [], "stage": [], "unstage": []}
     samples.update({"stage-status": [], "unstage-status": []})
-    if navigation:
+    changed: dict[Path, bytes] = {}
+    if walk:
+        await git.run("restore", "--", "sample.txt")
+        for i in range(reps + 1):
+            path = repo / f"fixture/{i // 100:03}/{i:05}.txt"
+            # Adjacent markers must differ in every column for incremental
+            # terminal updates, even when the walk crosses a page boundary.
+            marker = bytes([65 + i % 26, 65 + (i + i // 26) % 26]) * 4
+            changed[path] = marker + b"\n"
+            path.write_bytes(changed[path])
+        samples = {"startup": [], "first": [], "return": []}
+    elif navigation:
         (repo / "revision.txt").write_text("ZZZZZZ\n", newline="\n")
         samples = {"startup": [], "next": [], "previous": []}
     master, slave = os.openpty()
@@ -147,21 +160,27 @@ async def measure(
             )
         finally:
             os.close(slave)
-        while not tty.poll(0.05, b"ZZZZZZ" if navigation else b"Edited"):
+        initial = b"ZZZZZZ" if navigation else b"Edited"
+        markers = [data.rstrip() for data in changed.values()]
+        while not tty.poll(0.05, markers[0] if walk else initial):
             if perf_counter() - start > 8 or proc.poll() is not None:
                 raise RuntimeError(f"{command[0]} did not render the changed line")
         samples["startup"].append(elapsed(start))
-        for _ in range(reps):
-            if navigation:
-                for name, key, marker in (("next", b"j", b"Edited"), ("previous", b"k", b"ZZZZZZ")):
-                    tty.settle()
-                    start = perf_counter()
-                    os.write(master, key)
-                    while not tty.poll(0.05, marker):
-                        if perf_counter() - start > 8 or proc.poll() is not None:
-                            raise RuntimeError(f"{command[0]} did not show {name} file")
-                    samples[name].append(elapsed(start))
-                continue
+        if navigation:
+            if walk:
+                steps = [("first", b"j", marker) for marker in markers[1:]]
+                steps.extend(("return", b"k", marker) for marker in reversed(markers[:-1]))
+            else:
+                steps = [("next", b"j", b"Edited"), ("previous", b"k", b"ZZZZZZ")] * reps
+            for name, key, marker in steps:
+                tty.settle()
+                start = perf_counter()
+                os.write(master, key)
+                while not tty.poll(0.05, marker):
+                    if perf_counter() - start > 8 or proc.poll() is not None:
+                        raise RuntimeError(f"{command[0]} did not show {name} file")
+                samples[name].append(elapsed(start))
+        for _ in range(0 if navigation else reps):
             for action, expected, previous, content in (
                 ("stage", after, before, modified),
                 ("unstage", before, after, original),
@@ -200,7 +219,12 @@ async def measure(
         if navigation:
             if await git.run("diff", "--cached", "--name-only"):
                 raise RuntimeError("Navigation modified the index")
-            if (repo / "revision.txt").read_bytes() != b"ZZZZZZ\n" or (
+            if walk:
+                if any(path.read_bytes() != data for path, data in changed.items()):
+                    raise RuntimeError("Navigation modified a previewed file")
+                if (repo / "sample.txt").read_bytes() != original.encode():
+                    raise RuntimeError("Navigation modified sample.txt")
+            elif (repo / "revision.txt").read_bytes() != b"ZZZZZZ\n" or (
                 repo / "sample.txt"
             ).read_bytes() != modified.encode():
                 raise RuntimeError("Navigation modified the worktree")
@@ -225,7 +249,13 @@ def main() -> None:
     parser.add_argument("--reps", type=int, default=3, help="action pairs per session")
     parser.add_argument("--navigation", action="store_true", help="measure j/k through diff output")
     parser.add_argument("--long-diff", action="store_true", help="use an 81-line insertion")
+    parser.add_argument("--walk", action="store_true", help="visit new files then retrace with k")
     args = parser.parse_args()
+    if args.walk:
+        if args.long_diff:
+            parser.error("--walk uses short changes only")
+        args.navigation = True
+        args.extra_files = max(args.extra_files, args.reps + 1)
     if os.name != "posix":
         parser.error("this benchmark needs a POSIX pseudo-terminal")
     if not (1 <= args.runs <= 100 and 1 <= args.reps <= 100):
@@ -262,6 +292,7 @@ def main() -> None:
                             args.reps,
                             args.navigation,
                             args.long_diff,
+                            walk=args.walk,
                             commits=args.commits,
                             extra_files=args.extra_files,
                         )
