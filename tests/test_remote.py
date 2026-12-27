@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from lazysnake.git.runner import Git
 from lazysnake.git.status import parse_status
 from lazysnake.ui.app import LazysnakeApp
@@ -279,3 +281,58 @@ def test_main_branch_config(tmp_path):
     assert load_config(path).main_branches == ("trunk", "stable")
     path.write_text('main_branches=["*"]', newline="\n")
     assert load_config(path).main_branches == ("main", "master")
+
+
+@pytest.mark.parametrize("choice", ["1", "2"])
+async def test_first_push_can_include_tracked_ancestors(remote_repo, eventually, choice):
+    from lazysnake.ui.modals import InputScreen
+
+    repo = remote_repo
+    _stack(repo)
+    repo.git("switch", "-c", "new-top")
+    repo.git("commit", "--allow-empty", "-m", "new top")
+    old = {name: repo.git("rev-parse", f"origin/{name}") for name in ("lower", "feature")}
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.snapshot.branch == "new-top")
+        await pilot.press("P")
+        await eventually(lambda: isinstance(app.screen, InputScreen))
+        await pilot.press(choice, "enter")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        assert "origin/new-top" in app.screen.prompt
+        assert "set upstream" in app.screen.prompt
+        assert ("origin/lower" in app.screen.prompt) == (choice == "2")
+        await pilot.press("y")
+        await eventually(lambda: app.snapshot.upstream == "origin/new-top")
+        assert repo.git("rev-parse", "origin/new-top") == repo.git("rev-parse", "HEAD")
+        for name, original in old.items():
+            assert repo.git("rev-parse", f"origin/{name}") == (
+                original if choice == "1" else repo.git("rev-parse", name)
+            )
+            assert repo.git("rev-parse", "--abbrev-ref", f"{name}@{{upstream}}").strip() == (
+                f"origin/{name}"
+            )
+
+
+@pytest.mark.parametrize("change", ["destination", "tracking"])
+async def test_setup_push_rechecks_remote_and_tracking(remote_repo, eventually, change):
+    repo = remote_repo
+    repo.git("branch", "other")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.snapshot.oid)
+        await pilot.press("P")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        if change == "destination":
+            other = repo.root.parent / "another.git"
+            repo.git("init", "--bare", str(other))
+            repo.git("remote", "set-url", "--push", "origin", str(other))
+        else:
+            repo.git("branch", "--set-upstream-to=other", "main")
+        await pilot.press("y")
+        await app.workers.wait_for_complete(w for w in app.workers if w.group == "action")
+        assert not repo.git("ls-remote", "--heads", "origin")
+        if change == "destination":
+            assert not repo.git("ls-remote", "--heads", str(other))
+        else:
+            assert repo.git("rev-parse", "--abbrev-ref", "main@{upstream}").strip() == "other"

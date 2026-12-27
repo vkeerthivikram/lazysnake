@@ -225,8 +225,10 @@ ancestor branches. Each branch update can be undone separately. The stack
 excludes branches checked out in other worktrees, diverged branches, and
 tips already merged into a local or remote main branch. The defaults are
 `main` and `master`. Set `main_branches = ["trunk", "stable"]` at the top
-of the config file to change them. With no upstream, review the suggested
-same-name tracking branch first.
+of the config file to change them. On the first push of a branch, review
+the same-name upstream and the destination URL along with any selected
+ancestors. A change to the remote or tracking settings cancels the push.
+A first push requires one non-mirror destination without embedded credentials.
 
 ### Custom patch
 

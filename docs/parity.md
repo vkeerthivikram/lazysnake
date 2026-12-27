@@ -63,7 +63,9 @@ command search, quit and three screen modes are available. `Alt+L` opens log opt
 `m` opens operation controls except where a local binding takes priority. `:` reviews a
 shell command, outside undo. Suspend needs terminal support. Edit config and restart to
 reload. Push offers a reviewed atomic push of the current branch and
-up to 32 outgoing ancestor branches on the same remote. Pull can set up a
+up to 32 outgoing ancestor branches on the same remote. This includes
+the first push of a branch without an upstream. Review the destination,
+same-name tracking branch and selected tips together. Pull can set up a
 same-name upstream and then offers fast-forwards of inactive stacked branches
 after fetching. Each local update uses a separate guarded ref transaction.
 Divergence, other worktrees and nonstandard push mappings require separate

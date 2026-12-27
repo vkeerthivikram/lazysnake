@@ -494,20 +494,26 @@ class RemoteActions:
             lambda: self.pull(setup=remote, reviewed=reviewed),
         )
 
-    async def _review_stack(self, reviewed: RepoSnapshot, *, push: bool) -> None:
+    async def _review_stack(
+        self, reviewed: RepoSnapshot, *, push: bool, setup: str | None = None
+    ) -> None:
         from lazysnake.git.stack import StackPlan
         from lazysnake.ui.modals import InputScreen
 
         try:
             async with self._git_lock:
                 plan = await StackPlan.review(
-                    self.git, reviewed, push=push, main_branches=self.config.main_branches
+                    self.git,
+                    reviewed,
+                    push=push,
+                    setup=setup,
+                    main_branches=self.config.main_branches,
                 )
         except GitError as err:
             self.notify(str(err), severity="warning")
             return
         if not plan:
-            if push:
+            if push and setup is None:
                 self.push(reviewed=reviewed)
             return
         if not push:
@@ -525,23 +531,28 @@ class RemoteActions:
         def choose(value: str | None) -> None:
             if value not in ("1", "2"):
                 return
-            selected = plan
-            if value == "1":
-                from dataclasses import replace
-
-                selected = replace(plan, updates=plan.updates[:1])
+            selected = plan.current_only() if value == "1" else plan
             rows = "\n".join(
                 f"{c.local.name} {c.local.sha[:12]} → {c.target.name} ({c.outgoing} outgoing)"
                 for c in selected.updates
             )
+            if selected.setup:
+                top = selected.current
+                rows = (
+                    f"{top.name} {top.sha[:12]} → {selected.remote.name}/{top.name} "
+                    f"(set upstream)\n{rows}"
+                ).rstrip()
             self.confirm(
                 f"Push to {selected.destination}?\n{rows}\nRemote changes cannot be undone.",
                 lambda: self.push(reviewed=reviewed, stack=selected),
             )
 
+        if not plan.lower_count:
+            choose("1")
+            return
         self.push_screen(
             InputScreen(
-                f"Push {plan.current.name} alone (1) or include {len(plan.updates) - 1} stacked "
+                f"Push {plan.current.name} alone (1) or include {plan.lower_count} stacked "
                 "branch(es) (2)? Review destinations next."
             ),
             choose,
@@ -574,13 +585,7 @@ class RemoteActions:
 
     async def _push_setup_flow(self) -> None:
         reviewed = self.snapshot
-        branch = reviewed.branch
-        remote = await self._remote_for()
-        self.confirm(
-            f"No upstream for '{branch}'.\nPush {(reviewed.oid or '')[:12]} "
-            f"and set upstream to '{remote}/{branch}'?",
-            lambda: self.push(set_upstream=True, remote=remote, reviewed=reviewed),
-        )
+        await self._review_stack(reviewed, push=True, setup=await self._remote_for())
 
     @work(exclusive=True, group="action")
     async def push(
@@ -592,12 +597,25 @@ class RemoteActions:
         reviewed: RepoSnapshot | None = None,
     ) -> int:
         reviewed = reviewed or self.snapshot
-        args = stack.push_args() if stack else ["push", "--progress"]
         if set_upstream:
-            if remote is None:
-                remote = await self._remote_for()
-            ref = f"refs/heads/{reviewed.branch}"
-            args.extend(["--set-upstream", remote, f"{ref}:{ref}"])
+            from lazysnake.git.stack import StackPlan
+
+            try:
+                async with self._git_lock:
+                    plan = await StackPlan.review(
+                        self.git,
+                        reviewed,
+                        push=True,
+                        setup=remote or await self._remote_for(),
+                        main_branches=self.config.main_branches,
+                    )
+            except GitError as err:
+                self.notify(str(err), severity="warning")
+                return 1
+            if not plan:
+                return 1
+            stack = plan.current_only()
+        args = stack.push_args() if stack else ["push", "--progress"]
         code = await self.run_git_stream(*args, reviewed=reviewed, stack=stack)
         if code != 0:
             self.notify("Push failed — see command log", severity="error", timeout=10)

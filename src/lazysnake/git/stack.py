@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from lazysnake.config import MAIN_BRANCHES
 from lazysnake.git.branch import FORMAT, Branch, check_branch, named_branch, parse_branches
@@ -62,26 +62,35 @@ class StackPlan:
         snapshot: RepoSnapshot,
         *,
         push: bool,
+        setup: str | None = None,
         main_branches: tuple[str, ...] = MAIN_BRANCHES,
     ) -> StackPlan | None:
-        if not snapshot.oid or not snapshot.upstream or snapshot.branch in main_branches:
+        if setup is not None:
+            if not push or not snapshot.oid or snapshot.upstream or not valid_name(setup):
+                raise _error("Review the branch and remote before setting an upstream.")
+        elif not snapshot.oid or not snapshot.upstream or snapshot.branch in main_branches:
             return None
         current = await named_branch(git, f"refs/heads/{snapshot.branch}")
         if (
             not current.is_head
             or current.sha != snapshot.oid
-            or current.upstream != snapshot.upstream
+            or current.upstream != (snapshot.upstream or "")
         ):
             raise _error("The current branch or upstream changed. Refresh first.")
         name = (
-            await git.run("for-each-ref", "--format=%(upstream:remotename)", current.ref)
-        ).strip()
+            setup
+            or (
+                await git.run("for-each-ref", "--format=%(upstream:remotename)", current.ref)
+            ).strip()
+        )
         if not valid_name(name):
             return None
         remote = (await read_remotes(git)).get(name)
         if remote is None:
             raise _error("The remote is missing.")
         boundaries = await _boundaries(git, name, main_branches)
+        if current.name in main_branches:
+            return cls(current, remote, (), await _push_url(git, remote), main_branches, boundaries)
         raw, truncated = await git.run(
             "for-each-ref",
             f"--merged={current.sha}",
@@ -120,21 +129,38 @@ class StackPlan:
                 else (change.incoming and not change.outgoing)
             ):
                 updates.append(change)
-        if not updates:
+        if not updates and setup is None:
             return None
         destination = ""
-        if push:
+        if push and setup is None:
             top = await UpstreamUpdate.review(git, current)
             if top.incoming:
                 raise _error("Pull the current upstream before pushing the stack.")
             updates.insert(0, top)
+        if push:
             destination = await _push_url(git, remote)
             targets = [item.target.ref for item in updates]
+            if setup is not None:
+                targets.append(f"refs/remotes/{name}/{current.name}")
             if len(set(targets)) != len(targets):
                 raise _error("Multiple branches track the same destination.")
         return cls(current, remote, tuple(updates), destination, main_branches, boundaries)
 
+    @property
+    def setup(self) -> bool:
+        return not self.current.upstream
+
+    @property
+    def lower_count(self) -> int:
+        # Only a push to an existing upstream includes the top in updates.
+        return len(self.updates) if self.setup or not self.destination else len(self.updates) - 1
+
+    def current_only(self) -> StackPlan:
+        return replace(self, updates=() if self.setup else self.updates[:1])
+
     async def check(self, git: Git) -> None:
+        if (await read_remotes(git)).get(self.remote.name) != self.remote:
+            raise _error("Remote changed. Review the destination again.")
         await check_branch(git, self.current, review="the branch stack")
         if await _boundaries(git, self.remote.name, self.main_branches) != self.boundaries:
             raise _error("Main branches changed. Review the stack again.")
@@ -154,12 +180,17 @@ class StackPlan:
         args = [
             "push",
             "--progress",
-            "--atomic",
+            *(["--atomic"] if self.lower_count else []),
             "--no-follow-tags",
             "--recurse-submodules=no",
+            *(["--set-upstream"] if self.setup else []),
             "--",
             self.remote.name,
         ]
+        if self.setup:
+            # Git needs the full local ref for -u. Lower branches use
+            # pinned object IDs and keep their existing tracking settings.
+            args.append(f"{self.current.ref}:{self.current.ref}")
         for change in self.updates:
             prefix = f"refs/remotes/{self.remote.name}/"
             if not self.destination or not change.target.ref.startswith(prefix):
