@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from lazysnake.git.branch import ref_commits
 from lazysnake.git.commit_tools import CommitDetails
 from lazysnake.git.comparison import Comparison, SelectedPatch
+from lazysnake.git.diff import parse_diff
+from lazysnake.git.history import DIFF_FLAGS, MAX_HISTORY_BYTES
 from lazysnake.git.history_actions import HistoryAction
 from lazysnake.git.models import RepoSnapshot
 from lazysnake.git.rewrite import Replacement, identity, patched_tree
@@ -15,6 +17,59 @@ from lazysnake.git.runner import Git, GitError
 
 def _error(reason: str) -> GitError:
     return GitError(["patch"], 1, "", reason)
+
+
+async def _check_context(
+    git: Git, original: str, target: str, patch: SelectedPatch, *, reverse: bool
+) -> None:
+    """Refuse relocation even if applying the patch twice would round-trip.
+
+    Git may search for another copy of the same context when the reviewed
+    lines have changed. Require the source ranges to retain their positions
+    and contents on every tree through which the selection travels.
+    """
+    if target == original:
+        return
+    delta, truncated = await git.run(
+        "--literal-pathspecs",
+        "diff",
+        *DIFF_FLAGS,
+        "--no-renames",
+        "--no-relative",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--unified=0",
+        "--ignore-submodules=none",
+        original,
+        target,
+        "--",
+        *patch.paths,
+        max_output_bytes=MAX_HISTORY_BYTES,
+    )
+    if truncated:
+        raise _error("Too many changes to check the patch context.")
+    if not delta:
+        return
+    reviewed = {fd.path: fd for fd in parse_diff(patch.text)}
+    changes = parse_diff(delta, max_rows=5000, max_files=len(patch.paths))
+    if not changes:
+        raise _error("Cannot verify the selected patch context.")
+    for change in changes:
+        fd = reviewed.get(change.path)
+        if not fd or not fd.hunks or change.truncated or not change.hunks:
+            raise _error("Cannot verify the selected patch context.")
+        remaining = iter(change.hunks)
+        edit = next(remaining, None)
+        for selected in fd.hunks:
+            start = selected.new_start if reverse else selected.old_start
+            count = selected.new_count if reverse else selected.old_count
+            while edit:
+                if edit.old_start + edit.old_count <= start and edit.old_count == edit.new_count:
+                    edit = next(remaining, None)
+                    continue
+                if edit.old_start >= start + count and count:
+                    break
+                raise _error("Patch context changed in another commit. Select a shorter range.")
 
 
 @dataclass(frozen=True)
@@ -122,6 +177,7 @@ class PatchMove:
             parent = await append(await patched_tree(git, parent, self.patch, reverse=False), None)
         changing = self.mode in ("index", "after", "move")
         stop = self.source if self.earlier else self.destination
+        original = f"{self.source}^" if self.earlier else self.source
         for sha in self.plan.order:
             details = await CommitDetails.read(git, sha)
             if details.parents != previous:
@@ -130,6 +186,7 @@ class PatchMove:
                 changing = False
             tree = (await git.run("rev-parse", f"{sha}^{{tree}}")).strip()
             if changing:
+                await _check_context(git, original, sha, self.patch, reverse=not self.earlier)
                 adjusted = await patched_tree(git, sha, self.patch, reverse=not self.earlier)
                 if await patched_tree(git, adjusted, self.patch, reverse=self.earlier) != tree:
                     raise _error("The patch does not round-trip on this commit.")

@@ -134,3 +134,40 @@ async def test_move_patch_preserves_unselected_lines_and_undo(repo, eventually, 
         await app.undo().wait()
         assert repo.git("rev-parse", "HEAD") == old
         assert not repo.git("status", "--porcelain")
+
+
+@pytest.mark.parametrize("overlap", [True, False])
+async def test_move_to_index_does_not_follow_identical_context(repo, overlap):
+    from lazysnake.git.comparison import Comparison
+    from lazysnake.git.patch_move import PatchMove
+    from lazysnake.git.runner import GitError
+    from lazysnake.git.status import parse_status, status_records
+
+    block = "a\nb\nc\nselected\nd\ne\nf\n"
+    first = "head\n" + block
+    second = "middle\n" + block
+    path = "repeated.txt"
+    repo.write(path, first.replace("selected\n", "") + second + "end\n")
+    repo.commit_all("base")
+    base = repo.git("rev-parse", "HEAD").strip()
+    repo.write(path, first + second + "end\n")
+    repo.commit_all("source")
+    source = repo.git("rev-parse", "HEAD").strip()
+    later = (first.replace("selected", "other") if overlap else first) + second + "after\n"
+    repo.write(path, later)
+    repo.commit_all("later")
+    git = Git(repo.root)
+    snapshot = parse_status(await status_records(git, 50))
+    comparison = Comparison(base, source)
+    changes, truncated = await comparison.files(git)
+    assert not truncated
+    patch = await comparison.selected_patch(git, tuple(changes))
+    edit = await PatchMove.review(git, snapshot, comparison, patch, patch, "index")
+    if overlap:
+        with pytest.raises(GitError, match="context"):
+            await edit.build(git)
+    else:
+        tip = await edit.build(git)
+        assert repo.git("show", f"{tip}:{path}") == later.replace("selected\n", "", 1)
+    assert repo.git("rev-parse", "HEAD").strip() == snapshot.oid
+    assert not repo.git("status", "--porcelain")

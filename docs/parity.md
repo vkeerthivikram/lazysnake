@@ -227,7 +227,10 @@ commit, `d` reviews removal of selected file changes and replays later commits.
 Enter focuses the diff. Press l to choose individual lines or whole hunks of modified regular files. Space toggles a line, h toggles a hunk and s saves. Ctrl+X reviews the custom patch for copy, reset, application or reversal on clean paths. For a selection from a single non-root commit, the menu can remove it,
 move it into the index or another commit, or split a new commit before
 or after its source. Moves build objects with temporary indexes and
-compare the reviewed tip before publication. Deletion uses Git replay.
+compare the reviewed tip before publication. Each intervening tree must
+preserve the selected lines and context at their original positions.
+A move stops if a later change would shift the patch or make it apply
+to another copy of the same block. Deletion uses Git replay.
 Clean tracked files and a linear range of up to 100 commits are required.
 See [patch moves](../src/lazysnake/git/patch_move.py) and
 [custom patch tests](../tests/test_custom_patch.py).
