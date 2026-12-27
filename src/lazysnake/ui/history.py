@@ -133,14 +133,19 @@ class HistoryPatch(RichLog):
     """Highlight the selected blame line without rewriting the commit preview."""
 
     selected_row: int | None = None
+    related: tuple[int, ...] = ()
 
     def render_line(self, y: int) -> Strip:
         strip = super().render_line(y)
-        if self.selected_row == y + self.scroll_offset.y:
+        if (
+            self.selected_row == y + self.scroll_offset.y
+            or y + self.scroll_offset.y in self.related
+        ):
             return strip.apply_style(Style(reverse=True))
         return strip
 
-    def select_row(self, row: int | None) -> None:
+    def select_row(self, row: int | None, related: tuple[int, ...] = ()) -> None:
+        self.related = related
         self.selected_row = row
         self.refresh()
 
@@ -354,8 +359,9 @@ class HistoryScreen(PatchScreen):
             for hunk in files[0].hunks:
                 offset += 1
                 for line in hunk.lines:
-                    if line.new_no is not None:
-                        self._line_rows[line.new_no] = offset
+                    number = line.old_no if entry.deleted else line.new_no
+                    if number is not None:
+                        self._line_rows[number] = offset
                     offset += 1
             self._scroll_to_line()
 
@@ -364,7 +370,9 @@ class HistoryScreen(PatchScreen):
         if isinstance(entry, FileRevision) and entry.original_number is not None:
             self.patch.border_subtitle = Text(f"{display_text(entry.path)}:{entry.original_number}")
             row = self._line_rows.get(entry.original_number)
-            self.patch.select_row(row)
+            self.patch.select_row(
+                row, tuple(self._line_rows[n] for n in entry.related if n in self._line_rows)
+            )
             self.patch.scroll_to(y=max(0, (row or 0) - 2), animate=False)
 
     def action_copy_sha(self) -> None:

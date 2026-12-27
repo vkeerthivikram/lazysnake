@@ -424,3 +424,45 @@ async def test_open_conflict_document_preserves_markers(repo, conflicted, eventu
         await pilot.press("y")
         await eventually(lambda: opened == [conflicted.resolve()])
         assert conflicted.read_bytes() == before
+
+
+@pytest.mark.parametrize("style", ["merge", "diff3"])
+@pytest.mark.parametrize("empty", [True, False])
+async def test_conflict_jump_selects_verified_origin_lines(repo, eventually, style, empty):
+    from lazysnake.ui.diff_tools import LineOriginScreen
+
+    repo.git("config", "merge.conflictStyle", style)
+    repo.write("example", "header\nbase\ntail\n")
+    repo.commit_all("base")
+    repo.git("switch", "-c", "topic")
+    repo.write("example", "header\nother\ntail\n")
+    repo.commit_all("theirs")
+    repo.git("switch", "main")
+    repo.write("example", "header\n" + ("" if empty else "new1\nnew2\n") + "tail\n")
+    repo.commit_all("ours")
+    tip = repo.git("rev-parse", "HEAD").strip()
+    repo.git("merge", "topic", check=False)
+    before = repo.git("ls-files", "-u")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.snapshot.in_conflict)
+        await pilot.press("enter")
+        await eventually(lambda: isinstance(app.screen, ConflictScreen))
+        editor = app.screen
+        await pilot.press("I")
+        await eventually(
+            lambda: (
+                isinstance(app.screen, LineOriginScreen)
+                and app.screen.patch.selected_row is not None
+            )
+        )
+        view = app.screen
+        assert view.entry.sha == tip
+        assert view.entry.deleted is empty
+        expected = ["-base"] if empty else ["+new1", "+new2"]
+        assert len(view.patch.related) == len(expected)
+        for pos, marker in zip(view.patch.related, expected, strict=True):
+            assert marker in view.patch.lines[pos].text
+        await pilot.press("escape")
+        await eventually(lambda: app.screen is editor)
+        assert repo.git("ls-files", "-u") == before

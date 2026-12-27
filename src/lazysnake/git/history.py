@@ -26,6 +26,8 @@ class FileRevision:
     content: str = ""
     original_number: int | None = None
     committed_at: int = 0
+    deleted: bool = False
+    related: tuple[int, ...] = ()
 
 
 async def tracked_files(git: Git) -> tuple[list[str], bool]:

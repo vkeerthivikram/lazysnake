@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
 
-from lazysnake.git.history import blame_lines
+from lazysnake.git.history import FileRevision, blame_lines
 from lazysnake.git.merge import BASE, OURS, SEP, THEIRS
 from lazysnake.git.runner import Git, GitError
 
@@ -187,25 +187,34 @@ async def block_origin(git: Git, file: ConflictFile, index: int, *, ours: bool) 
         for record in file.stages.split("\0")
         if (meta := record.partition("\t")[0]).endswith(" " + stage)
     )
-    block = file.blocks[index]
-    content = block.ours if ours else block.theirs
     source = f"Stage {stage} · blob {blob[:12]}"
+    content = file.blocks[index].ours if ours else file.blocks[index].theirs
     if not content:
         return f"{source} · empty side"
-    raw, truncated = await git.run("cat-file", "blob", blob, max_output_bytes=MAX_CONFLICT_BYTES)
-    if truncated:
-        return f"{source} · file too large for attribution"
-    # Include line boundaries so that a partial match inside another word
-    # cannot become the origin. Git inserts a final LF before the markers.
-    text = "\n" + raw.replace("\r\n", "\n")
-    if not text.endswith("\n"):
-        text += "\n"
-    needle = "\n" + content.replace("\r\n", "\n")
-    offset = text.find(needle)
-    if offset < 0 or text.find(needle, offset + 1) >= 0:
-        return f"{source} · no unique match"
-    start = text.count("\n", 0, offset) + 1
-    end = start + content.count("\n")
+    try:
+        lines = await block_lines(git, file, index, ours=ours)
+    except ValueError as err:
+        return f"{source} · {err}"
+    origins = {
+        row.sha: f"{row.sha[:10]} {row.author[:80]} · {row.subject[:160]}"
+        for row in lines
+        if row.sha
+    }
+    return "\n".join(origins.values()) or f"{source} · no verified commit"
+
+
+async def block_lines(
+    git: Git, file: ConflictFile, index: int, *, ours: bool
+) -> list[FileRevision]:
+    stage = "2" if ours else "3"
+    blobs = {
+        meta.split()[2]: meta.split()[1]
+        for record in file.stages.split("\0")
+        if (meta := record.partition("\t")[0])
+    }
+    blob = blobs[stage]
+    block = file.blocks[index]
+    content = block.ours if ours else block.theirs
     candidates = (
         ("HEAD",) if ours else ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REBASE_HEAD", "REVERT_HEAD^")
     )
@@ -219,18 +228,140 @@ async def block_origin(git: Git, file: ConflictFile, index: int, *, ours: bool) 
         tree = await git.run("--literal-pathspecs", "ls-tree", "-z", sha, "--", file.path)
         if not tree.partition("\t")[0].endswith(" blob " + blob):
             continue
-        origins: dict[str, str] = {}
-        while start < end:
-            rows, _ = await blame_lines(git, file.path, revision=sha, start=start)
-            if not rows or rows[0].number != start:
-                return f"{source} · blame incomplete"
-            for row in rows[: end - start]:
-                if row.sha:
-                    origins[row.sha] = f"{row.sha[:10]} {row.author[:80]} · {row.subject[:160]}"
-            start += len(rows)
-        if origins:
-            return "\n".join(origins.values())
-    return f"{source} · no verified commit"
+        if not content:
+            return await _deletion_lines(git, file, block, sha, blobs, stage)
+        break
+    else:
+        raise ValueError("no verified commit")
+    raw, truncated = await git.run("cat-file", "blob", blob, max_output_bytes=MAX_CONFLICT_BYTES)
+    if truncated:
+        raise ValueError("file too large for attribution")
+    # Include line boundaries so that a partial match inside another word
+    # cannot become the origin. Git inserts a final LF before the markers.
+    text = "\n" + raw.replace("\r\n", "\n")
+    if not text.endswith("\n"):
+        text += "\n"
+    needle = "\n" + content.replace("\r\n", "\n")
+    offset = text.find(needle)
+    if offset < 0 or text.find(needle, offset + 1) >= 0:
+        raise ValueError("no unique match")
+    start = text.count("\n", 0, offset) + 1
+    end = start + content.count("\n")
+    result: list[FileRevision] = []
+    while start < end:
+        rows, _ = await blame_lines(git, file.path, revision=sha, start=start)
+        if not rows or rows[0].number != start:
+            raise ValueError("blame incomplete")
+        result.extend(rows[: end - start])
+        start += len(rows)
+    return result
+
+
+async def _deletion_lines(
+    git: Git, file: ConflictFile, block: ConflictBlock, sha: str, blobs: dict[str, str], stage: str
+) -> list[FileRevision]:
+    """Verify the base text against the other side before searching the deleting commit."""
+    from lazysnake.git.diff import LineKind, parse_diff
+    from lazysnake.git.history import DIFF_FLAGS
+
+    base = block.base
+    if not base and "1" in blobs:
+        changed = block.theirs if stage == "2" else block.ours
+        opposite = blobs["3" if stage == "2" else "2"]
+        raw, truncated = await git.run(
+            "diff", *DIFF_FLAGS, "-U0", blobs["1"], opposite, max_output_bytes=MAX_CONFLICT_BYTES
+        )
+        if not truncated:
+            matches = [
+                "".join(line.content + "\n" for line in h.lines if line.kind == LineKind.DELETION)
+                for fd in parse_diff(raw)
+                for h in fd.hunks
+                if "".join(
+                    line.content + "\n" for line in h.lines if line.kind == LineKind.ADDITION
+                )
+                == changed
+            ]
+            if len(matches) == 1:
+                base = matches[0]
+    if not base or len(base) > 2048 or "1" not in blobs:
+        raise ValueError("no unique base text")
+    original, truncated = await git.run(
+        "cat-file", "blob", blobs["1"], max_output_bytes=MAX_CONFLICT_BYTES
+    )
+    haystack, needle = "\n" + original, "\n" + base
+    offset = haystack.find(needle)
+    if truncated or offset < 0 or haystack.find(needle, offset + 1) >= 0:
+        raise ValueError("ambiguous base text")
+    raw, truncated = await git.run(
+        "--literal-pathspecs",
+        "log",
+        "--no-show-signature",
+        "--no-merges",
+        "--format=%x00%H%x00%an%x00%s%x00",
+        "-p",
+        *DIFF_FLAGS,
+        "-64",
+        sha,
+        "--",
+        file.path,
+        max_output_bytes=MAX_CONFLICT_BYTES,
+    )
+    # Keep the base text out of process arguments. Never use a partial patch.
+    records = raw.split("\0")[1:]
+    if truncated or len(records) % 4:
+        raise ValueError("incomplete deletion history")
+    for i in range(0, len(records), 4):
+        commit, author, subject, patch = records[i : i + 4]
+        if not any(line.startswith("-" + base.partition("\n")[0]) for line in patch.splitlines()):
+            continue
+        result = _deleted_block(base, file.path, commit, author, subject, patch)
+        if result:
+            return result
+    raise ValueError("no verified deletion")
+
+
+def _deleted_block(
+    base: str, path: str, commit: str, author: str, subject: str, patch: str
+) -> list[FileRevision]:
+    from lazysnake.git.diff import LineKind, parse_diff
+
+    lines = [
+        line
+        for fd in parse_diff(patch)
+        for h in fd.hunks
+        for line in h.lines
+        if line.kind is LineKind.DELETION
+    ]
+    text = base.removesuffix("\n").split("\n")
+    matches_at = [
+        i
+        for i in range(len(lines))
+        if lines[i].content == text[0]
+        and [line.content for line in lines[i : i + len(text)]] == text
+    ]
+    if not matches_at:
+        return []
+    if len(matches_at) != 1:
+        raise ValueError("no unique deletion")
+    start = matches_at[0]
+    first = lines[start].old_no
+    if first is None or any(
+        line.old_no != first + i for i, line in enumerate(lines[start : start + len(text)])
+    ):
+        raise ValueError("noncontiguous deletion")
+    return [
+        FileRevision(
+            commit,
+            path,
+            author,
+            subject,
+            number=line.old_no,
+            original_number=line.old_no,
+            content=line.content,
+            deleted=True,
+        )
+        for line in lines[start : start + len(text)]
+    ]
 
 
 def _replace(root: Path, path: str, expected: bytes, replacement: bytes) -> None:

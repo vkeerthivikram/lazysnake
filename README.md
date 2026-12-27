@@ -162,6 +162,7 @@ other files.
 **Conflicts.** Press `Enter` on an unmerged file to review each block. Move
 with `j` / `k`, choose `o` / `t` / `b`, clear a choice with `x` and preview
 with `v`. Press `Enter` to confirm writing and staging, or `Esc` to cancel.
+Use `i` for origins or `h` / `l` then `I` for the selected side’s origin diff.
 Git's *ours* during rebase is the side being rebased **onto**. Check the
 preview before keeping a side. The block editor accepts complete UTF-8 text
 conflicts up to 2 MiB. For unsupported files, resolve with your editor and Git.

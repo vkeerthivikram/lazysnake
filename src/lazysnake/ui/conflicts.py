@@ -76,6 +76,7 @@ class ConflictScreen(ModalScreen[ConflictResult]):
         ("x", "clear_choice", "Clear choice"),
         ("z,u", "undo_choice", "Undo choice"),
         ("ctrl+y", "redo_choice", "Redo choice"),
+        ("I", "origin_diff", "Focused side origin diff"),
         ("i", "origin", "Show origins"),
         ("y", "copy", "Copy side or preview"),
         ("e", "editor", "Open external editor"),
@@ -104,7 +105,7 @@ class ConflictScreen(ModalScreen[ConflictResult]):
             yield Label(
                 "o ours · t theirs · b both · x clear · z undo · Ctrl+Y redo\n"
                 "j/k block · n/N unresolved · Alt+↓/↑ file · h/l side · Space pick\n"
-                "i origin · y copy · e edit · v preview · Enter stage · Esc cancel",
+                "i origins · I diff · y copy · e edit · v preview · Enter stage · Esc cancel",
                 id="conflict-keys",
             )
 
@@ -269,6 +270,41 @@ class ConflictScreen(ModalScreen[ConflictResult]):
             self.preview = False
             self.origins = (ours, theirs)
             self._display_block()
+
+    @work(exclusive=True, group="conflict-origin")
+    async def action_origin_diff(self) -> None:
+        from dataclasses import replace
+
+        from lazysnake.git.conflicts import block_lines
+        from lazysnake.ui.diff_tools import LineOriginScreen
+
+        file, index, side = self.file, self.current, self.side
+        try:
+            async with self.app._git_lock:
+                await check_conflicts(self.app.git, file)
+            rows = await block_lines(self.app.git, file, index, ours=side == "ours")
+            newest = max(rows, key=lambda row: row.committed_at)
+            related = tuple(
+                row.original_number
+                for row in rows
+                if row.sha == newest.sha
+                and row.path == newest.path
+                and row.original_number is not None
+            )
+            async with self.app._git_lock:
+                await check_conflicts(self.app.git, file)
+        except (GitError, ValueError, OSError) as err:
+            self.notify(f"Cannot verify origin: {err}", severity="warning")
+            return
+        if (
+            self.app.screen is self
+            and self.file is file
+            and self.current == index
+            and self.side == side
+        ):
+            screen = LineOriginScreen(self.app.git, replace(newest, related=related))
+            screen.ignore_space = False
+            self.app.push_screen(screen)
 
     def action_file(self, delta: int) -> None:
         paths = [entry.path for entry in self.app.snapshot.conflict_files]

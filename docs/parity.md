@@ -39,7 +39,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | [Files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L153-L182) | 30 | 153-162, 164-182 | 163 | — |
 | [Input prompt](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L188-L189) | 2 | 188-189 | — | — |
 | [Local branches](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L195-L222) | 28 | 195-222 | — | — |
-| [Main panel (merging)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L228-L241) | 14 | 228-235, 238-241 | 236-237 | — |
+| [Main panel (merging)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L228-L241) | 14 | 228-236, 238-241 | 237 | — |
 | [Main panel (normal)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L247-L273) | 27 | 247-273 | — | — |
 | [Menu](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L279-L281) | 3 | 279-281 | — | — |
 | [Reflog](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L287-L303) | 17 | 287-303 | — | — |
@@ -52,7 +52,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | [Submodules](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L423-L431) | 9 | 423-431 | — | — |
 | [Tags](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L437-L449) | 13 | 437-449 | — | — |
 | [Worktrees](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L455-L460) | 6 | 455-460 | — | — |
-| **Total** | 342 | 335 | 7 | 0 |
+| **Total** | 342 | 336 | 6 | 0 |
 
 ## Local behavior and evidence
 
@@ -193,7 +193,10 @@ Code [panels](../src/lazysnake/ui/panels.py) · Tests [diff tools](../tests/test
 or both sides, undo or redo a choice, preview, edit externally and stage. `i` locates
 origins when the selected side matches a unique block and its commit can be verified.
 Alt+Left and Alt+Right revisit blocks. `O` opens the working document, with the
-same limitations as Files. Selecting exact originating lines remains incomplete.
+same limitations as Files. Use `h/l` and `I` to open the newest verified
+origin and highlight the corresponding lines. For an empty side the lookup
+requires unique base text and searches up to 64 non-merge file revisions
+within a 2 MiB history limit.
 
 Code [conflicts](../src/lazysnake/ui/conflicts.py),
 [actions/conflicts](../src/lazysnake/ui/actions/conflicts.py),
