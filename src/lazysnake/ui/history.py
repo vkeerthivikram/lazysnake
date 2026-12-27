@@ -153,6 +153,8 @@ class PatchScreen(ModalScreen[None]):
 
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "dismiss", "Back"),
+        ("alt+j", "jump_file", "Jump to file"),
+        ("alt+i", "spaces", "Toggle whitespace"),
         ("alt+z", "range_toggle", "Toggle range"),
         ("shift+down", "range_step(1)", "Extend down"),
         ("shift+up", "range_step(-1)", "Extend up"),
@@ -174,6 +176,8 @@ class PatchScreen(ModalScreen[None]):
         self.heading = title
         self.hint = hint
         self.table = DataTable[Text](id="history-rows", cursor_type="row")
+        self.locations: dict[str, int] = {}
+        self.ignore_space: bool | None = None
         self.patch = HistoryPatch(id="history-patch", auto_scroll=False)
         self.info = Label("Loading…")
         self.range_start: int | None = None
@@ -191,6 +195,23 @@ class PatchScreen(ModalScreen[None]):
 
     def on_data_table_row_selected(self) -> None:
         self.patch.focus()
+
+    @property
+    def hide_whitespace(self) -> bool:
+        return self.app.hide_whitespace if self.ignore_space is None else self.ignore_space
+
+    def action_jump_file(self) -> None:
+        from lazysnake.ui.diff_tools import jump_preview
+
+        jump_preview(self.patch, self.locations)
+
+    def action_spaces(self) -> None:
+        self.ignore_space = not self.hide_whitespace
+        self.notify("Ignoring whitespace" if self.hide_whitespace else "Showing whitespace")
+        self.reload_preview()
+
+    def reload_preview(self) -> None:
+        raise NotImplementedError
 
     def selected_rows(self) -> range:
         cursor = self.table.cursor_row
@@ -236,7 +257,11 @@ class PatchScreen(ModalScreen[None]):
         if not files:
             self.patch.write("No patch to show.")
             return []
-        self.patch.write(render_file_diffs(files, renderer=self.app.renderer), shrink=False)
+        from lazysnake.ui.diff_render import preview_locations
+
+        rendered = render_file_diffs(files, renderer=self.app.renderer)
+        self.locations = preview_locations(rendered)
+        self.patch.write(rendered, shrink=False)
         self.patch.scroll_home(animate=False)
         return files
 
@@ -285,6 +310,10 @@ class HistoryScreen(PatchScreen):
     def on_data_table_row_highlighted(self) -> None:
         self._select()
 
+    def reload_preview(self) -> None:
+        self._preview_key = None
+        self._select()
+
     def _select(self) -> None:
         entry = self.selected
         if entry is None:
@@ -308,7 +337,9 @@ class HistoryScreen(PatchScreen):
         # Let repeated arrow presses settle before spawning a Git process.
         await asyncio.sleep(0.05)
         try:
-            raw, truncated = await revision_patch(self.git, entry)
+            raw, truncated = await revision_patch(
+                self.git, entry, ignore_space=self.hide_whitespace
+            )
         except GitError as err:
             self.patch.write(Text(str(err), style="red"))
             return

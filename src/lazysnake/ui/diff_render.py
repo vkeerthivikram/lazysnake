@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 from collections.abc import Sequence
 
+from rich.style import Style
 from rich.text import Text
 
 from lazysnake.git.branch import Branch
@@ -114,7 +115,8 @@ def render_file_diffs(
             change = f"new file: {fd.path}"
         elif fd.is_deleted:
             change = f"deleted: {fd.path}"
-        out.append(f"{change}  (+{fd.additions} -{fd.deletions})\n", style=FILE_HEADER)
+        title_style = Style.parse(FILE_HEADER) + Style(meta={"diff_path": fd.path})
+        out.append(f"{change}  (+{fd.additions} -{fd.deletions})\n", style=title_style)
         used += 1
         if i == 0 and note and used < content_limit:
             out.append(note + "\n", style=NOTE)
@@ -261,3 +263,16 @@ def render_tag_view(tag: Tag, commits: list[Commit]) -> Text:
         out.append(f"{c.subject}\n")
         out.append(f"        {c.author}, {c.when}\n", style="dim")
     return out
+
+
+def preview_locations(text: Text) -> dict[str, int]:
+    """Use actual rendered headers, never header-like text from messages or source."""
+    locations: dict[str, int] = {}
+    plain = text.plain
+    offset = number = 0
+    for span in text.spans:
+        if isinstance(span.style, Style) and (path := span.style.meta.get("diff_path")):
+            number += plain.count("\n", offset, span.start)
+            locations[path] = number
+            offset = span.start
+    return locations

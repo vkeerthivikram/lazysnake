@@ -52,6 +52,8 @@ DEFAULT_KEYS: dict[str, dict[str, str]] = {
         "rebase_continue": "R",
         "rebase_abort": "K",
         "sequencer_skip": "ctrl+s",
+        "jump_diff_file": "alt+j",
+        "toggle_whitespace": "alt+i",
         "custom_patch_menu": "ctrl+x",
         "undo": "z",
         "redo": "ctrl+y",

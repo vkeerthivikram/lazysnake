@@ -191,13 +191,16 @@ async def reflog(git: Git, limit: int) -> tuple[list[ReflogEntry], bool]:
     return entries[:limit], truncated or len(entries) > limit
 
 
-async def revision_patch(git: Git, entry: FileRevision | ReflogEntry) -> tuple[str, bool]:
+async def revision_patch(
+    git: Git, entry: FileRevision | ReflogEntry, *, ignore_space: bool = False
+) -> tuple[str, bool]:
     args: tuple[str, ...]
-    show = ("show", "--format=", "--no-show-signature", *DIFF_FLAGS)
+    flags = (*DIFF_FLAGS, *(["-w"] if ignore_space else []))
+    show = ("show", "--format=", "--no-show-signature", *flags)
     if isinstance(entry, ReflogEntry):
         args = (*show, entry.sha, "--")
     elif entry.sha:
         args = (*show, "--follow", "--find-renames", entry.sha, "--", entry.path)
     else:
-        args = ("diff", *DIFF_FLAGS, "HEAD", "--", entry.path)
+        args = ("diff", *flags, "HEAD", "--", entry.path)
     return await git.run("--literal-pathspecs", *args, max_output_bytes=MAX_HISTORY_BYTES)

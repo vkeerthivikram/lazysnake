@@ -266,3 +266,43 @@ async def test_origin_across_disjoint_lines_requires_complete_blame(repo, monkey
     assert await history.recent_origin(git, "README.md", tip, {1: "changed"}) is None
     monkeypatch.setattr(history, "MAX_HISTORY_BYTES", 60)
     assert await history.recent_origin(git, "README.md", tip, lines) is None
+
+
+async def test_jump_rendered_file_keeps_commit_focus_and_whitespace_toggles(repo, eventually):
+    repo.write("a", "first\n" * 50)
+    repo.write("b", "second\n" * 50)
+    repo.commit_all("multi\n\nfile names in messages should not affect offsets")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test(size=(96, 28)) as pilot:
+        await eventually(lambda: len(app.commits) == 2)
+        await pilot.press("3")
+        await eventually(lambda: "b" in app.main_view.locations)
+        await pilot.press("alt+j")
+        await eventually(lambda: isinstance(app.screen, ChangedPathScreen))
+        await pilot.press("b", "enter")
+        await eventually(lambda: app.commits_panel.has_focus and app.main_view.scroll_y > 0)
+        row = int(app.main_view.scroll_y)
+        assert app.main_view.lines[row].text.startswith("new file: b  (+")
+        assert app.commits_panel.index == 0
+
+
+async def test_whitespace_filter_never_exposes_filtered_hunks_to_stage(repo, eventually):
+    from lazysnake.config import Config
+
+    repo.write("README.md", "   initial\n")
+    app = LazysnakeApp(Git(repo.root), Config(ignore_whitespace=True))
+    async with app.run_test() as pilot:
+        await eventually(
+            lambda: any("No visible changes" in line.text for line in app.main_view.lines)
+        )
+        assert not app.diff_view.current_fd
+        await pilot.press("enter")
+        await eventually(lambda: app.main_view.has_focus)
+        await pilot.press("alt+i")
+        await eventually(lambda: app.diff_view.current_fd)
+        await pilot.press("1", "enter")
+        await eventually(lambda: app.diff_view.has_focus)
+        await pilot.press("alt+i")
+        await eventually(lambda: app.hide_whitespace and not app.diff_view.current_fd)
+        assert not app._undo_stack
+        assert repo.git("diff", "--cached") == ""

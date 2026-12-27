@@ -85,11 +85,16 @@ class Comparison:
             raise GitError(["diff"], 1, "", "Clipboard cannot represent this patch.") from err
         return text
 
-    async def patch(self, git: Git, change: Change) -> tuple[str, bool]:
+    async def patch(
+        self, git: Git, change: Change, *, ignore_space: bool = False
+    ) -> tuple[str, bool]:
         # Passing only the new name turns a rename into a whole-file addition.
         paths = (change.old_path, change.path) if change.old_path else (change.path,)
         return await git.run(
-            "--literal-pathspecs", *self._args("-p"), *paths, max_output_bytes=MAX_HISTORY_BYTES
+            "--literal-pathspecs",
+            *self._args("-p", *(["-w"] if ignore_space else [])),
+            *paths,
+            max_output_bytes=MAX_HISTORY_BYTES,
         )
 
     async def selected_patch(self, git: Git, changes: tuple[Change, ...]) -> SelectedPatch:

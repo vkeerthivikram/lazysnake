@@ -221,6 +221,10 @@ class RefHistoryScreen(PatchScreen):
         if (target := self._visits.jump(direction)) is not None:
             self.table.move_cursor(row=target)
 
+    def reload_preview(self) -> None:
+        self._showing = None
+        self._select()
+
     def _select(self) -> None:
         commit = self.selected
         if commit:
@@ -243,6 +247,7 @@ class RefHistoryScreen(PatchScreen):
                 "--format=",
                 "--no-show-signature",
                 *DIFF_FLAGS,
+                *(["-w"] if self.hide_whitespace else []),
                 commit.sha,
                 "--",
                 max_output_bytes=MAX_HISTORY_BYTES,

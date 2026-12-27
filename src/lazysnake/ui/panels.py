@@ -1573,9 +1573,13 @@ class MainView(RichLog):
         super().__init__(
             id="main-view", markup=False, highlight=False, wrap=False, auto_scroll=False
         )
+        self.locations: dict[str, int] = {}
         self.border_title = "Main"
 
     def show(self, renderable: Text) -> None:
+        from lazysnake.ui.diff_render import preview_locations
+
+        self.locations = preview_locations(renderable)
         self.clear()
         self.write(renderable)
         self.scroll_home(animate=False)

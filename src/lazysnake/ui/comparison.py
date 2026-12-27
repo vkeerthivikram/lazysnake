@@ -325,6 +325,10 @@ class ComparisonScreen(PatchScreen):
     def on_data_table_row_highlighted(self) -> None:
         self._select()
 
+    def reload_preview(self) -> None:
+        self._previewing = None
+        self._select()
+
     def _select(self) -> None:
         row = self.selected
         if row is None:
@@ -355,7 +359,9 @@ class ComparisonScreen(PatchScreen):
                 )
                 self._show_blob(raw, truncated)
                 return
-            raw, truncated = await comparison.patch(self.git, row)
+            raw, truncated = await comparison.patch(
+                self.git, row, ignore_space=self.hide_whitespace
+            )
         except GitError as err:
             self.patch.write(Text(str(err), "red"))
             return
@@ -391,6 +397,9 @@ class ComparisonScreen(PatchScreen):
         from lazysnake.git.diff import parse_diff
         from lazysnake.ui.custom_patch import PatchLines
 
+        if self.hide_whitespace:
+            self.notify("Alt+I shows all changes before selecting lines.", severity="warning")
+            return
         comparison, row = self.comparison, self.selected
         if not comparison or not row:
             return

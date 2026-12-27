@@ -35,6 +35,7 @@ class Config:
     key_overrides: dict[str, dict[str, str]] = field(default_factory=dict)
     rename_similarity: int = 50
     diff_renderers: tuple[str, ...] = RENDERERS
+    ignore_whitespace: bool = False
 
 
 def _parse_custom(raw: object) -> list[CustomCommand]:
@@ -98,6 +99,7 @@ def load_config(path: Path | None = None) -> Config:
     )
     return Config(
         diff_renderers=renderers or RENDERERS,
+        ignore_whitespace=raw.get("ignore_whitespace") is True,
         # The layout CSS enforces min-width: 30 on #sidebar; keep the
         # clamp at the same floor so config cannot promise what CSS denies.
         sidebar_width=max(30, get("sidebar_width", 46, int)),

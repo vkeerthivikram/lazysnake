@@ -136,6 +136,8 @@ class LazysnakeApp(
         ("rebase_continue", "continue active Git operation", "rebase_continue"),
         ("rebase_abort", "abort active Git operation", "rebase_abort"),
         ("sequencer_skip", "skip current step", "sequencer_skip"),
+        ("jump_diff_file", "Jump to file in preview", "jump_diff_file"),
+        ("toggle_whitespace", "Toggle whitespace in previews", "toggle_whitespace"),
         ("custom_patch_menu", "Review custom patch", "custom_patch_menu"),
         ("undo", "undo", "undo"),
         ("redo", "redo", "redo"),
@@ -177,6 +179,7 @@ class LazysnakeApp(
         self.graph: list[GraphCommit] = []
         self.stash: list[StashEntry] = []
         self.tags: list[Tag] = []
+        self.hide_whitespace = self.config.ignore_whitespace
         self.diff_context = 3
         self.rename_similarity = self.config.rename_similarity
         self.renderer = self.config.diff_renderers[0]
@@ -868,13 +871,31 @@ class LazysnakeApp(
             return
         self._jump_location(1)
 
+    def action_toggle_whitespace(self) -> None:
+        self.hide_whitespace = not self.hide_whitespace
+        if self.diff_view.has_focus:
+            self.screen.set_focus(self.files_panel)
+        self.diff_view.invalidate()
+        self.notify(
+            "Ignoring whitespace · read only" if self.hide_whitespace else "Showing whitespace"
+        )
+        self.refresh_main()
+
+    def action_jump_diff_file(self) -> None:
+        from lazysnake.ui.diff_tools import jump_preview
+
+        if self.main_source == "files":
+            self.files_panel.action_jump_file()
+        elif self.main_view.display:
+            jump_preview(self.main_view, self.main_view.locations)
+
     def action_focus_diff(self) -> None:
         item = self.files_panel.selected_item
         if item is None or self.main_source != "files":
             if self.main_view.display:
                 self.screen.set_focus(self.main_view)
             return
-        if item.entry.unmerged or item.entry.untracked:
+        if self.hide_whitespace or item.entry.unmerged or item.entry.untracked:
             self.screen.set_focus(self.main_view)
             return
         # Down followed by Enter can outrun ListView.Highlighted. Invalidate

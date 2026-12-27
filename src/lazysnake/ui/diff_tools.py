@@ -247,3 +247,22 @@ def _rank_matches(lines: list[PatchLine], selected: int) -> list[tuple[float, in
             score = (reference & other).total() / (reference.total() + other.total())
             candidates.append((-score, abs(i - selected), i))
     return sorted(candidates)
+
+
+def jump_preview(view: RichLog, locations: dict[str, int]) -> None:
+    if not locations or not view.lines:
+        view.notify("No rendered file headers.")
+        return
+    first = view.lines[0]
+
+    def jump(choice: ChangedPath | None) -> None:
+        if not choice:
+            return
+        if not view.lines or view.lines[0] is not first:
+            view.notify("Preview changed. Choose the file again.")
+            return
+        view.scroll_to(x=0, y=locations[choice.path], animate=False, force=True)
+
+    screen = ChangedPathScreen([])
+    screen.paths = [ChangedPath(path, False, "") for path in locations]
+    view.app.push_screen(screen, jump)

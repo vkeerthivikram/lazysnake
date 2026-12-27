@@ -108,6 +108,7 @@ class MainViewMixin:
         git: Git
         main_source: str
         diff_context: int
+        hide_whitespace: bool
         renderer: str
         focused: Widget | None
         diff_view: DiffView
@@ -204,6 +205,23 @@ class MainViewMixin:
                 self.main_view.display = True
                 self.main_view.show(render_untracked(entry.path, content, total_lines=total_lines))
             else:
+                if self.hide_whitespace:
+                    files = await _read_patch(
+                        self.git, entry.path, staged, self.diff_context, ignore_space=True
+                    )
+                    self.diff_view.invalidate()
+                    self.diff_view.display = False
+                    self.main_view.display = True
+                    self.main_view.show(
+                        render_file_diffs(
+                            files,
+                            note="Ignoring whitespace · Alt+I full diff",
+                            renderer=self.renderer,
+                        )
+                        if files
+                        else render_message("No visible changes · Alt+I shows whitespace")
+                    )
+                    return
                 files = await read_file_diff(self.git, entry.path, staged, self.diff_context)
                 if self.diff_context == MAX_DIFF_ROWS and (
                     not files
@@ -255,6 +273,7 @@ class MainViewMixin:
                 "--no-color",
                 "--no-ext-diff",
                 "--no-textconv",
+                *(["-w"] if self.hide_whitespace else []),
                 "--pretty=format:%B%x00",
                 commit.sha,
                 max_output_bytes=MAX_DIFF_OUTPUT_BYTES,
@@ -291,6 +310,7 @@ class MainViewMixin:
                 "--include-untracked",
                 "--no-color",
                 "-p",
+                *(["-w"] if self.hide_whitespace else []),
                 entry.sha,
                 max_output_bytes=MAX_DIFF_OUTPUT_BYTES,
             )

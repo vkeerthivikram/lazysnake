@@ -70,6 +70,8 @@ limits and the tests behind each group of commands.
 | Vertical bar / backslash | Next / previous configured diff renderer |
 | `+` / `_` | Cycle layout forward / backward |
 | `:` / `Alt+L` | Review a shell command / command log options |
+| `Alt+J` | Jump to a rendered file in a commit, stash or history preview without leaving the list |
+| `Alt+I` | Toggle whitespace filtering. Set `ignore_whitespace = true` in config for a filtered start. Return to the full diff for line actions |
 | `Alt+O` | Review host links for the current selection |
 | `j` / `k`, arrows, `PgUp` / `PgDn`, `Home` / `End` | Move within or across pages |
 | `H` / `L` | Scroll the focused sidebar list left / right by ten terminal cells |
