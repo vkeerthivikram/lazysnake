@@ -30,6 +30,9 @@ jobs:
         with:
           enable-cache: true
       - run: uv build --out-dir dist
+      - run: uv run --locked python scripts/build_zipapp.py
+      - run: uv run --locked python -IS dist/lazysnake.pyz --version
+      - run: uv run --locked python -IS scripts/check_zipapp.py
 
   test:
     name: test (${{ matrix.os }}, Python ${{ matrix.python }})
