@@ -9,8 +9,9 @@ screen paint. Verification and settling remain outside the action timings.
 With --navigation the fixture has two edited files, and j/k
 times include the next diff's unique changed text reaching the terminal.
 With --walk, j visits previously unseen tracked files before k retraces the path.
-With --burst each direction is sent in a single write. Timings include all
-navigation keys through the destination diff. No existing repository,
+With --untracked-lines N, j previews a new file with N lines and k returns
+to a one-line new file. With --burst each direction is sent in a single write.
+Timings include all navigation keys through the destination diff. No existing repository,
 personal Git config or remote is used.
 """
 
@@ -113,6 +114,7 @@ async def measure(
     *,
     walk: bool = False,
     burst: bool = False,
+    untracked_lines: int = 0,
     commits: int = 500,
     extra_files: int = 0,
 ) -> dict[str, list[float]]:
@@ -133,7 +135,14 @@ async def measure(
     samples: dict[str, list[float]] = {"startup": [], "stage": [], "unstage": []}
     samples.update({"stage-status": [], "unstage-status": []})
     changed: dict[Path, bytes] = {}
-    if walk:
+    if untracked_lines:
+        await git.run("restore", "--", "sample.txt")
+        changed[repo / "a-new.txt"] = b"ZZZZZZ\n"
+        changed[repo / "b-new.txt"] = b"Edited\n" + b"new line\n" * (untracked_lines - 1)
+        for path, data in changed.items():
+            path.write_bytes(data)
+        samples = {"startup": [], "next": [], "previous": []}
+    elif walk:
         await git.run("restore", "--", "sample.txt")
         for i in range(reps + 1):
             path = repo / f"fixture/{i // 100:03}/{i:05}.txt"
@@ -224,7 +233,7 @@ async def measure(
         if navigation:
             if await git.run("diff", "--cached", "--name-only"):
                 raise RuntimeError("Navigation modified the index")
-            if walk:
+            if walk or untracked_lines:
                 if any(path.read_bytes() != data for path, data in changed.items()):
                     raise RuntimeError("Navigation modified a previewed file")
                 if (repo / "sample.txt").read_bytes() != original.encode():
@@ -256,7 +265,14 @@ def main() -> None:
     parser.add_argument("--long-diff", action="store_true", help="use an 81-line insertion")
     parser.add_argument("--walk", action="store_true", help="visit new files then retrace with k")
     parser.add_argument("--burst", action="store_true", help="walk each direction in one write")
+    parser.add_argument(
+        "--untracked-lines", type=int, default=0, help="preview two new files, second with N lines"
+    )
     args = parser.parse_args()
+    if args.untracked_lines:
+        if args.long_diff or args.walk or args.burst or not 1 <= args.untracked_lines <= 1000000:
+            parser.error("--untracked-lines needs 1-1000000 lines and its own navigation fixture")
+        args.navigation = True
     if args.burst:
         args.walk = True
     if args.walk:
@@ -271,6 +287,8 @@ def main() -> None:
     if not (1 <= args.commits <= 100000 and 0 <= args.extra_files <= 20000):
         parser.error("choose 1-100000 commits and 0-20000 additional files")
     print(f"125x42, {args.commits} commits, {args.extra_files + 2} tracked files")
+    if args.untracked_lines:
+        print(f"Two untracked files with 1 and {args.untracked_lines} lines")
     lazygit = shutil.which(args.lazygit)
     if not lazygit:
         parser.error("LazyGit executable not found. Supply --lazygit PATH")
@@ -302,6 +320,7 @@ def main() -> None:
                             args.long_diff,
                             walk=args.walk,
                             burst=args.burst,
+                            untracked_lines=args.untracked_lines,
                             commits=args.commits,
                             extra_files=args.extra_files,
                         )

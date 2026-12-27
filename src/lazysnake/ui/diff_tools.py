@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from itertools import islice
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from rich.text import Text
 from textual.app import ComposeResult
@@ -21,6 +21,9 @@ from lazysnake.git.runner import Git
 from lazysnake.ui.diff_render import render_file_diffs
 from lazysnake.ui.file_tree import FILTERS, STAGED, FileFilter, groups
 from lazysnake.ui.history import MAX_RESULTS, HistoryScreen, display_text
+
+if TYPE_CHECKING:
+    from lazysnake.ui.panels import MainView
 
 
 @dataclass(frozen=True)
@@ -249,16 +252,21 @@ def _rank_matches(lines: list[PatchLine], selected: int) -> list[tuple[float, in
     return sorted(candidates)
 
 
-def jump_preview(view: RichLog, locations: dict[str, int]) -> None:
-    if not locations or not view.lines:
+def jump_preview(view: RichLog | MainView, locations: dict[str, int]) -> None:
+    def identity() -> object | None:
+        if isinstance(view, RichLog):
+            return view.lines[0] if view.lines else None
+        return view.locations
+
+    first = identity()
+    if not locations or first is None:
         view.notify("No rendered file headers.")
         return
-    first = view.lines[0]
 
     def jump(choice: ChangedPath | None) -> None:
         if not choice:
             return
-        if not view.lines or view.lines[0] is not first:
+        if identity() is not first:
             view.notify("Preview changed. Choose the file again.")
             return
         view.scroll_to(x=0, y=locations[choice.path], animate=False, force=True)

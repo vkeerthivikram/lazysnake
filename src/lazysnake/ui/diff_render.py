@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import io
 from collections.abc import Sequence
+from dataclasses import dataclass
 
+from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
 
@@ -146,11 +148,27 @@ def render_file_diffs(
     return out
 
 
+@dataclass(frozen=True)
+class UntrackedPreview:
+    """Physical lines ready for the non-wrapping preview."""
+
+    rows: list[list[Segment]]
+
+    @property
+    def plain(self) -> str:
+        return "\n".join("".join(segment.text for segment in row) for row in self.rows)
+
+
+def _display_line(value: str) -> str:
+    if value.isprintable():
+        return value
+    return "".join(c if c.isprintable() or c == "\t" else ascii(c)[1:-1] for c in value)
+
+
 def render_untracked(
     path: str, content: str | Sequence[str], *, total_lines: int | None = None
-) -> Text:
-    """Render an untracked file, capped at ``MAX_RENDER_LINES`` lines."""
-    out = Text()
+) -> UntrackedPreview:
+    """Build bounded, independently styled rows without a multi-line span sort."""
     if isinstance(content, str):
         lines: Sequence[str] | io.StringIO = io.StringIO(content)
         total = (
@@ -161,16 +179,28 @@ def render_untracked(
     else:
         lines = content
         total = total_lines if total_lines is not None else len(content)
-    out.append(f"new file: {path}\n", style=FILE_HEADER)
-    out.append(f"@@ -0,0 +1,{total} @@\n", style=HEADER)
+    title = Text(f"new file: {_display_line(path)}")
+    title.expand_tabs()
+    rows = [
+        [Segment(title.plain, Style.parse(FILE_HEADER))],
+        [Segment(f"@@ -0,0 +1,{total} @@", Style.parse(HEADER))],
+    ]
+    number, addition = Style.parse("dim"), Style.parse(ADD)
     for no, line in enumerate(lines, start=1):
         if no > MAX_RENDER_LINES:
             break
-        out.append(f" {'':4} {num_column(no)} ", style="dim")
-        out.append("+" + line.rstrip("\r\n") + "\n", style=ADD)
+        prefix = f" {'':4} {num_column(no)} "
+        body = "+" + _display_line(line.rstrip("\r\n"))
+        if "\t" in body:
+            # Tab stops include the number column and wide characters.
+            text = Text(prefix + body)
+            text.expand_tabs()
+            body = text.plain[len(prefix) :]
+        rows.append([Segment(prefix, number), Segment(body, addition)])
     if total > MAX_RENDER_LINES:
-        out.append(_cap_note(total - MAX_RENDER_LINES) + "\n", style=NOTE)
-    return out
+        rows.append([Segment(_cap_note(total - MAX_RENDER_LINES), Style.parse(NOTE))])
+    rows.append([])
+    return UntrackedPreview(rows)
 
 
 def append_patch_line(out: Text, pl: PatchLine, renderer: str, *, end: str = "\n") -> None:

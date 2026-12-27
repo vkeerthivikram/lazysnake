@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from threading import Event
 from typing import TYPE_CHECKING
 
 from textual import work
@@ -292,12 +293,16 @@ class MainViewMixin:
                     "b      Keep both sides of every conflict"
                 )
             elif entry.untracked:
+                stop = Event()
                 try:
                     content, total_lines = await asyncio.to_thread(
-                        _read_untracked_preview, self.git.repo_root / entry.path
+                        _read_untracked_preview, self.git.repo_root / entry.path, stop
                     )
                 except OSError:
                     content, total_lines = ["(unreadable or binary)"], 1
+                finally:
+                    # Cancelling to_thread doesn't stop an in-progress file scan.
+                    stop.set()
                 self.diff_view.invalidate()
                 self.diff_view.display = False
                 self.main_view.display = True
@@ -558,7 +563,7 @@ class MainViewMixin:
 MAX_UNTRACKED_LINE_CHARS = 4096
 
 
-def _read_untracked_preview(path: Path) -> tuple[list[str], int]:
+def _read_untracked_preview(path: Path, stop: Event) -> tuple[list[str], int]:
     """Retain bounded preview data while scanning for the exact file line count."""
     if path.is_symlink():
         return [f"→ {path.readlink()}"], 1
@@ -567,19 +572,30 @@ def _read_untracked_preview(path: Path) -> tuple[list[str], int]:
     lines: list[str] = []
     total = 0
     with path.open("r", errors="replace") as stream:
-        while first := stream.readline(MAX_UNTRACKED_LINE_CHARS + 1):
+        while len(lines) < MAX_RENDER_LINES and not stop.is_set():
+            first = stream.readline(MAX_UNTRACKED_LINE_CHARS + 1)
+            if not first:
+                return lines, total
             total += 1
             overlong = len(first) > MAX_UNTRACKED_LINE_CHARS and not first.endswith("\n")
             ended = first.endswith("\n")
-            while not ended:
-                chunk = stream.readline(MAX_UNTRACKED_LINE_CHARS + 1)
+            while not ended and not stop.is_set():
+                chunk = stream.readline(64 * 1024)
                 if not chunk:
                     break
                 overlong = True
                 ended = chunk.endswith("\n")
-            if len(lines) < MAX_RENDER_LINES:
-                line = first[:MAX_UNTRACKED_LINE_CHARS] if overlong else first.rstrip("\r\n")
-                if overlong:
-                    line += " ... [line truncated]"
-                lines.append(line)
-    return lines, total
+            line = first[:MAX_UNTRACKED_LINE_CHARS] if overlong else first.rstrip("\r\n")
+            if overlong:
+                line += " ... [line truncated]"
+            lines.append(line)
+        # Beyond the display budget only count universal newlines. Do not
+        # allocate a Python string for every omitted line of a large file.
+        partial = False
+        while not stop.is_set():
+            block = stream.read(64 * 1024)
+            if not block:
+                break
+            total += block.count("\n")
+            partial = not block.endswith("\n")
+    return lines, total + int(partial)

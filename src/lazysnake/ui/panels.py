@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, ClassVar, TypeVar
 
 from rich.cells import cell_len
 from rich.markup import escape
+from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
 from textual import events
@@ -24,7 +25,7 @@ from lazysnake.git.models import FileEntry, RepoSnapshot
 from lazysnake.git.stash import StashEntry
 from lazysnake.git.tags import Tag
 from lazysnake.keymap import Keymap, bind
-from lazysnake.ui.diff_render import append_patch_line
+from lazysnake.ui.diff_render import UntrackedPreview, append_patch_line
 from lazysnake.ui.file_tree import (
     FILTERS,
     STAGED,
@@ -1623,7 +1624,7 @@ class StatusBar(Static):
 
 
 @bind("preview", DEFAULT_KEYMAP)
-class MainView(RichLog):
+class MainView(ScrollView, can_focus=True):
     """Right-hand pane: rendered text for non-diff views."""
 
     if TYPE_CHECKING:
@@ -1635,19 +1636,50 @@ class MainView(RichLog):
         self.app.panels[self.app.main_source].focus()
 
     def __init__(self) -> None:
-        super().__init__(
-            id="main-view", markup=False, highlight=False, wrap=False, auto_scroll=False
-        )
+        super().__init__(id="main-view")
         self.locations: dict[str, int] = {}
         self.border_title = "Main"
+        self._rows: list[list[Segment]] = []
+        self._strips: dict[int, Strip] = {}
 
-    def show(self, renderable: Text) -> None:
+    def _strip(self, index: int) -> Strip:
+        if index not in self._strips:
+            self._strips[index] = Strip(self._rows[index])
+        return self._strips[index]
+
+    @property
+    def lines(self) -> list[Strip]:
+        return [self._strip(i) for i in range(len(self._rows))]
+
+    def show(self, renderable: Text | UntrackedPreview) -> None:
         from lazysnake.ui.diff_render import preview_locations
 
-        self.locations = preview_locations(renderable)
-        self.clear()
-        self.write(renderable)
-        self.scroll_home(animate=False)
+        # Preformatted previews never wrap. Keep physical lines and their
+        # horizontal extent, allocating Textual strip caches only as needed.
+        if isinstance(renderable, UntrackedPreview):
+            self.locations = {}
+            self._rows = renderable.rows
+        else:
+            self.locations = preview_locations(renderable)
+            renderable.expand_tabs()
+            if renderable.style:
+                # Text.render omits the base style when there are no spans.
+                renderable = Text.assemble(renderable, end=renderable.end)
+            segments = renderable.render(self.app.console, end=renderable.end)
+            self._rows = list(Segment.split_lines(segments))
+        self._strips.clear()
+        width = max((sum(seg.cell_length for seg in row) for row in self._rows), default=0)
+        self.virtual_size = Size(width, len(self._rows))
+        self.scroll_home(animate=False, immediate=True)
+        self.refresh()
+
+    def render_line(self, y: int) -> Strip:
+        x, top = self.scroll_offset
+        width = self.scrollable_content_region.width
+        style = self.rich_style
+        if top + y >= len(self._rows):
+            return Strip.blank(width, style)
+        return self._strip(top + y).crop_extend(x, x + width, style).apply_style(style)
 
 
 @dataclass

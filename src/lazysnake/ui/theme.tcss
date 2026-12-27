@@ -39,8 +39,14 @@ TagsPanel:focus {
     border-title-color: $accent;
 }
 
-MainView { height: 1fr; border: round $panel; }
-MainView:focus { border: round $accent; }
+MainView {
+    height: 1fr;
+    border: round $panel;
+    background: $surface;
+    color: $foreground;
+    overflow-y: scroll;
+}
+MainView:focus { border: round $accent; background-tint: $foreground 5%; }
 
 DiffView { height: 1fr; border: round $panel; overflow-x: auto; }
 DiffView:focus { border: round $accent; }

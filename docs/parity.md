@@ -802,3 +802,32 @@ took 65.9 and 72.0 ms. This predates the tracked ignored entry check.
 The next priorities are measuring redundant layout work after publication,
 page construction on sustained navigation and startup imports. Repeat the
 comparison after each change with the index lock and undo guards enabled.
+
+### Large untracked previews
+
+Use `scripts/compare_lazygit.py --untracked-lines 100000` with the pinned
+release. The 500-commit fixture keeps both tracked files clean and adds
+two untracked files with one and 100,000 lines respectively. Each step
+waits for the destination's distinctive text in the terminal. After exit
+the harness checks both new files, sample.txt and the staged diff.
+
+On the second Cloud worker described above, four alternating batches used
+the same benchmark on `45ae595` and the preview change. The order was
+baseline, changed, changed, baseline. Each batch paired three sessions
+per client with three forward and return visits per session. All exited 0.
+The medians below use six starts and 18 visits per build. Compare each
+build to its own LazyGit timings because host load varied.
+
+| Endpoint | LazyGit before ms | Source before ms | Ratio | LazyGit after ms | Source after ms | Ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Startup to one-line file | 163.55 | 1044.05 | 6.38× | 106.60 | 900.55 | 8.45× |
+| Next to 100,000 lines | 26.70 | 220.00 | 8.24× | 24.80 | 53.10 | 2.14× |
+| Return to one line | 16.35 | 69.95 | 4.28× | 15.25 | 40.55 | 2.66× |
+
+Large preview elapsed time fell about 76%. The display still retains
+2,000 lines, truncates overlong lines at 4,096 characters and reports
+the exact omitted count. Counting continues in blocks and checks for
+cancellation between reads. Non-wrapping previews now defer Textual strip
+allocation until rows are viewed. The total still includes a file scan,
+row formatting, scroll extent calculation and terminal paint. Startup
+varied considerably and no startup improvement is inferred from this run.

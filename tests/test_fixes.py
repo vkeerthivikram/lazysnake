@@ -743,3 +743,97 @@ async def test_poll_storm_never_blocks_or_corrupts_actions(repo) -> None:
         # bookkeeping is test_snapshot_undo's territory).
         stash_list = (await app.git.run("stash", "list")).strip()
         assert "stash@" in stash_list
+
+
+@pytest.mark.parametrize("tail", [b"", b"\n", b"last", b"last\r", b"a\r\nb\rc", b"x" * 131072])
+def test_untracked_line_count_beyond_retained_rows(tmp_path, tail):
+    from threading import Event
+
+    path = tmp_path / "lines"
+    path.write_bytes(b"kept\n" * MAX_RENDER_LINES + tail)
+    lines, total = views_module._read_untracked_preview(path, Event())
+    assert lines == ["kept"] * MAX_RENDER_LINES
+    assert total == MAX_RENDER_LINES + len(tail.splitlines())
+
+
+async def test_navigation_signals_cancelled_untracked_scan(repo, eventually, monkeypatch):
+    from threading import Event
+
+    repo.write("a", "first\n")
+    repo.write("b", "destination\n")
+    started, stopped = Event(), Event()
+    original = views_module._read_untracked_preview
+
+    def scan(path, stop):
+        if path.name == "a":
+            started.set()
+            if stop.wait(15):
+                stopped.set()
+            return ["obsolete"], 1
+        return original(path, stop)
+
+    monkeypatch.setattr(views_module, "_read_untracked_preview", scan)
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test() as pilot:
+        await eventually(started.is_set)
+        await pilot.press("j")
+        await eventually(stopped.is_set)
+        await eventually(lambda: "destination" in _log_text(app.main_view))
+        assert "obsolete" not in _log_text(app.main_view)
+
+
+async def test_preformatted_preview_preserves_cells_styles_and_scroll_width(repo, eventually):
+    from rich.text import Text
+
+    repo.write("new", "preview\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test(size=(80, 24)):
+        view = app.main_view
+        await eventually(lambda: view.display and "preview" in _log_text(view) and not app.workers)
+        text = Text()
+        for index in range(80):
+            text.append(f"{index}\t界 Ω ", style="dim")
+            text.append("wide " * 35 + "\n\n", style="bold red")
+        text.append("last", style="cyan")
+        from textual.widgets import RichLog
+
+        reference = RichLog(wrap=False, auto_scroll=False)
+        await app.screen.mount(reference)
+        await app.wait_for_refresh()
+        reference.write(text.copy())
+        await eventually(lambda: reference.lines)
+        expected = [(row.text, row.cell_length, list(row)) for row in reference.lines]
+        size = reference.virtual_size
+        await reference.remove()
+        view.show(text)
+        assert view.virtual_size == size
+        assert [(row.text, row.cell_length, list(row)) for row in view.lines] == expected
+        assert size.width > view.size.width
+
+
+def test_untracked_controls_are_printable_with_numbered_tabs():
+    preview = render_untracked("a\nb", ["x\x1b[31m\0", "a\tend", "界\tend"], total_lines=3)
+    assert preview.plain.splitlines() == [
+        r"new file: a\nb",
+        "@@ -0,0 +1,3 @@",
+        r"         1 +x\x1b[31m\x00",
+        "         2 +a   end",
+        "         3 +界  end",
+    ]
+
+
+async def test_preview_scroll_reveals_last_row_and_clears_previous_styling(repo, eventually):
+    from rich.style import Style
+
+    repo.write("a", "short\n" * 150 + "last line\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test(size=(80, 24)) as pilot:
+        view = app.main_view
+        await eventually(lambda: view.max_scroll_y > 100 and not app.workers)
+        await pilot.press("enter", "end")
+        await eventually(lambda: view.scroll_y == view.max_scroll_y)
+        await app.wait_for_refresh()
+        assert any("last line" in row.text for row in app.screen._compositor.render_strips())
+        view.show(diff_render_module.render_message("another preview"))
+        await eventually(lambda: view.scroll_y == 0)
+        assert next(iter(view.lines[0])).style == Style.parse(diff_render_module.NOTE)

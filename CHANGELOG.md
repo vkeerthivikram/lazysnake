@@ -67,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Scroll long previews without building a display cache for every hidden row.
+  Large untracked files count omitted lines in blocks and stop scanning when
+  another selection takes over. Control characters are shown as escapes.
+
 - Use index-only undo for ordinary hunk and line staging so later file edits survive.
 
 - Draw visible diff rows directly and start the first file preview while history loads.
