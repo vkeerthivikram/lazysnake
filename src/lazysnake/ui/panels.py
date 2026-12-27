@@ -7,10 +7,11 @@ from typing import TYPE_CHECKING, ClassVar, TypeVar
 
 from rich.cells import cell_len
 from rich.markup import escape
+from rich.style import Style
 from rich.text import Text
 from textual import events
 from textual.binding import BindingType
-from textual.geometry import Size
+from textual.geometry import Region, Size
 from textual.reactive import reactive
 from textual.scroll_view import ScrollView
 from textual.strip import Strip
@@ -1662,6 +1663,7 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
     def __init__(self) -> None:
         super().__init__(id="diff-view")
         self.page_rows: list[DiffRow] = []
+        self._paint: tuple[int, int, int, Style, int, int] | None = None
         self.border_title = "Diff"
         self.current_fd: FileDiff | None = None
         self._rendered: FileDiff | None = None
@@ -1726,7 +1728,20 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
         start = self.page_start = (target or 0) // self.page_size * self.page_size
         self.page_rows = [self._row(row) for row in self.rows[start : start + self.page_size]]
         width = max((row.text.cell_len for row in self.page_rows), default=0)
-        self.virtual_size = Size(width, len(self.page_rows))
+        size = Size(width, len(self.page_rows))
+        viewport = self.scrollable_content_region
+        if (
+            not self.show_vertical_scrollbar
+            and not self.show_horizontal_scrollbar
+            and self.scroll_offset == (0, 0)
+            and max(self.virtual_size.width, size.width) <= viewport.width
+            and max(self.virtual_size.height, size.height) <= viewport.height
+        ):
+            # A small page needs a repaint but cannot move either scrollbar.
+            # Avoid scheduling a layout of the entire screen on every key.
+            self.set_reactive(DiffView.virtual_size, size)
+        else:
+            self.virtual_size = size
         self._page_subtitle()
         self.index = target - start if target is not None else None
         self._reveal_cursor()
@@ -1756,17 +1771,28 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
             if 0 <= local < len(self.page_rows):
                 self.select_position(self.page_start + local)
 
-    def render_line(self, y: int) -> Strip:
+    def _paint_state(self) -> tuple[int, int, int, Style, int, int]:
         x, top = self.scroll_offset
-        width = self.scrollable_content_region.width
+        first, last = self._bounds()
+        return x, top, self.scrollable_content_region.width, self.rich_style, first, last
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        # Rich style resolution walks the ancestors. Share it across rows
+        # only within this synchronous paint, never across theme or focus changes.
+        self._paint = self._paint_state()
+        try:
+            return super().render_lines(crop)
+        finally:
+            self._paint = None
+
+    def render_line(self, y: int) -> Strip:
+        x, top, width, style, first, last = self._paint or self._paint_state()
         local = top + y
         if local >= len(self.page_rows):
-            return Strip.blank(width, self.rich_style)
+            return Strip.blank(width, style)
         row = self.page_rows[local]
         if row.strip is None:
             row.strip = Strip(row.text.render(self.app.console, end=""), row.text.cell_len)
-        style = self.rich_style
-        first, last = self._bounds()
         marked = first <= self.page_start + local <= last
         if local == self.index:
             style += self.get_component_rich_style("diff--selected" if marked else "diff--cursor")

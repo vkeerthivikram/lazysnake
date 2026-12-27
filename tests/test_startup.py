@@ -244,3 +244,31 @@ async def test_last_cells_of_tabbed_wide_diff_are_visible(repo, eventually):
         await pilot.press("l")
         await eventually(lambda: app.snapshot.staged_files)
         assert original in repo.git("show", ":README.md")
+
+
+async def test_small_diff_resizes_and_repaints_after_navigation(repo, eventually):
+    repo.write("a", "old\n")
+    repo.write("b", "old\n")
+    repo.commit_all("two paths")
+    repo.write("a", "left\n")
+    repo.write("b", "x" * 50 + "right-edge\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test(size=(150, 42)) as pilot:
+        view = app.diff_view
+        await eventually(lambda: view.current_fd and view.current_fd.path == "a")
+        await pilot.press("j")
+        await eventually(lambda: view.current_fd and view.current_fd.path == "b")
+        await app.wait_for_refresh()
+        assert view.max_scroll_x == 0
+        assert any("right-edge" in row.text for row in app.screen._compositor.render_strips())
+        await pilot.resize_terminal(76, 24)
+        await eventually(lambda: view.max_scroll_x > 0)
+        view.scroll_to(x=view.max_scroll_x, animate=False, immediate=True)
+        await app.wait_for_refresh()
+        assert any("right-edge" in row.text for row in app.screen._compositor.render_strips())
+        await pilot.resize_terminal(150, 42)
+        await eventually(lambda: view.max_scroll_x == 0)
+        await pilot.press("k")
+        await eventually(lambda: view.current_fd and view.current_fd.path == "a")
+        await app.wait_for_refresh()
+        assert not any("right-edge" in row.text for row in app.screen._compositor.render_strips())
