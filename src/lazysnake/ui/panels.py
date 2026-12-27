@@ -15,7 +15,7 @@ from textual.geometry import Region, Size
 from textual.reactive import reactive
 from textual.scroll_view import ScrollView
 from textual.strip import Strip
-from textual.widgets import Label, ListItem, ListView, RichLog, Static
+from textual.widgets import ListItem, ListView, RichLog, Static
 
 from lazysnake.git.branch import Branch
 from lazysnake.git.diff import FileDiff, LineKind, PatchLine
@@ -37,7 +37,7 @@ from lazysnake.ui.file_tree import (
     parents,
     tree_rows,
 )
-from lazysnake.ui.paged import PagedList, PageNavigation, RangeList
+from lazysnake.ui.paged import PagedList, PageHeading, PageNavigation, RangeList
 
 if TYPE_CHECKING:
     from lazysnake.git.history import FileRevision
@@ -253,11 +253,11 @@ class FilesPanel(PagedList[FileRow]):
         ):
             return False
         updates: list[tuple[FileItem, FileEntry, bool]] = []
-        headings: list[tuple[Label, str]] = []
+        headings: list[tuple[PageHeading, str]] = []
         for child, old, row in zip(self.children, self.rows, rows, strict=True):
-            if isinstance(row, str) and isinstance(old, str) and child.disabled:
+            if isinstance(row, str) and isinstance(old, str) and isinstance(child, PageHeading):
                 if old != row:
-                    headings.append((child.query_one(Label), row))
+                    headings.append((child, row))
             elif (
                 isinstance(row, tuple)
                 and isinstance(old, tuple)
@@ -272,7 +272,7 @@ class FilesPanel(PagedList[FileRow]):
         for item, entry, staged in updates:
             item.update_status(entry, staged)
         for label, title in headings:
-            label.update(Text(title, style="dim bold"))
+            label.set_title(title)
         return True
 
     def set_files(self, files: list[FileEntry], *, filter_text: str | None = None) -> None:

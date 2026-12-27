@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar
 
 from rich.text import Text
 from textual.binding import Binding, BindingType
-from textual.widgets import Label, ListItem, ListView
+from textual.widgets import ListItem, ListView
 
 if TYPE_CHECKING:
     from textual.reactive import reactive
@@ -140,6 +140,23 @@ class PageNavigation(Generic[T], _Widget):
             self._seek(self.position + 1, 1)
 
 
+class PageHeading(ListItem):
+    """A disabled, single-line group title that can repaint without a layout."""
+
+    DEFAULT_CSS = "PageHeading { width: 100%; height: 1; text-wrap: nowrap; text-overflow: clip; }"
+
+    def __init__(self, title: str) -> None:
+        super().__init__(disabled=True)
+        self._title = Text(title, style="dim bold")
+
+    def set_title(self, title: str) -> None:
+        self._title = Text(title, style="dim bold")
+        self.refresh()
+
+    def render(self) -> Text:
+        return self._title
+
+
 class PagedList(PageNavigation[T], ListView, can_focus=True, can_focus_children=False):
     """Keep the full model but mount widgets for only one page of list items."""
 
@@ -166,7 +183,7 @@ class PagedList(PageNavigation[T], ListView, can_focus=True, can_focus_children=
         items = []
         for row in self.rows[self.page_start : end]:
             if isinstance(row, str):
-                item = ListItem(Label(Text(row, style="dim bold")), disabled=True)
+                item: ListItem = PageHeading(row)
             else:
                 item = self.render_item(row)
             items.append(item)
