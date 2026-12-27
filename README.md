@@ -226,7 +226,7 @@ or blame page. In Files, `v` starts or finishes a range for batch operations.
 | Keys | Action |
 | --- | --- |
 | `/` / `Y` | Filter by subject, author, SHA or ref / copy SHA |
-| `Enter` | Inspect changed files, including renames and deletions |
+| `Enter` | Inspect changed files. Use `c` to check out a clean path to both index and worktree or `r` to restore only the working file |
 | `l` | Log options. Toggle graph lanes with `g`, date or topological order with `o`, or all branches with `b` |
 | `i` | Inspect a commit. Hover other rows in the popup without changing the diff. Copy the full patch with `P` (up to 8 MiB), parents with `p` or committer with `c` |
 | `Alt+D` | Review the configured external diff tool for this commit |

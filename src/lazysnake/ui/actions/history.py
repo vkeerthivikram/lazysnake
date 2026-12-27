@@ -270,7 +270,7 @@ class HistoryActions:
 
     @work(exclusive=True, group="action")
     async def restore_historical_file(
-        self, revision: str, path: str, destination: RepoSnapshot
+        self, revision: str, path: str, destination: RepoSnapshot, *, staged: bool = False
     ) -> None:
         if not destination.oid:
             self.notify("Create a commit before restoring a historical file.", severity="warning")
@@ -287,8 +287,9 @@ class HistoryActions:
             await check_worktree_patch(self.git, patch)
 
         await self.mutate(
-            "restore file",
+            "checkout file" if staged else "restore file",
             "apply",
+            *(["--index"] if staged else []),
             "--whitespace=nowarn",
             input=patch.text,
             remove_paths=patch.additions,

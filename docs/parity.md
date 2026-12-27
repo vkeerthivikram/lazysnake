@@ -31,7 +31,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | --- | ---: | --- | --- | --- |
 | [Global keybindings](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L9-L38) | 30 | 9-12, 15-20, 22-27, 29-34, 36-38 | 13-14, 21, 28, 35 | — |
 | [List panel navigation](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L44-L55) | 12 | 44-55 | — | — |
-| [Commit files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L61-L76) | 16 | 61-62, 64, 66-69, 71-76 | 63, 65, 70 | — |
+| [Commit files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L61-L76) | 16 | 61-64, 66-69, 71-76 | 65, 70 | — |
 | [Commit message](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L82-L87) | 6 | 82-87 | — | — |
 | [Commit summary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L93-L94) | 2 | 93-94 | — | — |
 | [Commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L100-L139) | 40 | 100-139 | — | — |
@@ -52,7 +52,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | [Submodules](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L423-L431) | 9 | 423-431 | — | — |
 | [Tags](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L437-L449) | 13 | 437-449 | — | — |
 | [Worktrees](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L455-L460) | 6 | 455-460 | — | — |
-| **Total** | 342 | 331 | 11 | 0 |
+| **Total** | 342 | 332 | 10 | 0 |
 
 ## Local behavior and evidence
 
@@ -198,7 +198,8 @@ Code [conflicts](../src/lazysnake/ui/conflicts.py),
 
 **Commit files.** Filter paths, fold folders, copy paths and patches or include selected
 files in a patch. `o` previews the historical file internally and `O` opens the current document with the Files restrictions. `e` edits the current
-tracked file. `D` runs a configured diff tool. `r` restores an eligible clean or absent
+tracked file. `D` runs a configured diff tool. `c` checks out the selected regular file to both the index and working tree,
+matching the pinned checkout command. `r` restores an eligible clean or absent
 path without changing the index and uses the older version for deletions. In a single
 commit, `d` reviews removal of selected file changes and replays later commits.
 The focused diff is read-only

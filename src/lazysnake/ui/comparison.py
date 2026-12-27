@@ -31,6 +31,7 @@ class ComparisonScreen(PatchScreen):
         ("e", "edit_worktree", "Edit current working file"),
         ("D", "difftool", "External diff"),
         ("alt+o", "host_links", "Open or copy provider links"),
+        ("c", "restore(True)", "Check out file to index and worktree"),
         ("r", "restore", "Restore file to worktree"),
         ("/", "filter", "Filter changed paths"),
         ("`", "toggle_tree", "Toggle file tree"),
@@ -54,7 +55,7 @@ class ComparisonScreen(PatchScreen):
         hint = "Space mark  a all  w apply  " + (
             "d mode  R reverse" if head else "d discard from commit  s split HEAD"
         )
-        hint += "  / filter  ` tree  -/= fold  r restore  D tool  Alt+O links"
+        hint += "  / filter  ` tree  -/= fold  r restore  c checkout  D tool  Alt+O links"
         hint += "  o file  O open  e edit  y path  Y object  P patch  h history  b blame  m message"
         super().__init__(git, display_text(title[:200]), hint)
         self.target = target
@@ -459,19 +460,22 @@ class ComparisonScreen(PatchScreen):
         if self.comparison and (row := self.selected):
             self.app.request_host_links(sha=self.comparison.revision(row), path=row.path)
 
-    def action_restore(self) -> None:
+    def action_restore(self, staged: bool = False) -> None:
         if not self.comparison or not (row := self.selected):
             return
         revision = self.comparison.revision(row)
         destination = self.app.snapshot
 
         def restore() -> None:
-            self.app.restore_historical_file(revision, row.path, destination)
+            self.app.restore_historical_file(revision, row.path, destination, staged=staged)
             self.dismiss()
 
         self.app.confirm(
             f"Restore {row.path!r} from {revision[:12]} to the worktree?\n"
-            "Only this clean or absent path will change. The index will stay unchanged.",
+            "Only this clean or absent path will change. "
+            + (
+                "Update the index and working file." if staged else "The index will stay unchanged."
+            ),
             restore,
         )
 

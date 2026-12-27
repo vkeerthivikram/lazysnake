@@ -275,3 +275,33 @@ async def test_file_range_marks_visible_rows_and_resets_on_filter(repo, eventual
         await eventually(lambda: screen.table.row_count == 1)
         assert screen.range_start is None
         assert [row.path for row in screen.marked] == ["bbb"]
+
+
+@pytest.mark.parametrize("stale", [True, False])
+async def test_checkout_historical_path_updates_both_copies_or_neither(repo, eventually, stale):
+    path = repo.write("README.md", "new\n")
+    repo.commit_all("new")
+    repo.write("other", "unrelated\n")
+    repo.git("add", "other")
+    before = repo.git("write-tree")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: len(app.commits) == 2)
+        await pilot.press("3", "down", "enter")
+        await eventually(lambda: isinstance(app.screen, ComparisonScreen) and app.screen.selected)
+        await pilot.press("c")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        assert "index and working file" in app.screen.prompt
+        if stale:
+            repo.write("README.md", "late\n")
+        await pilot.press("y")
+        await app.workers.wait_for_complete()
+        if stale:
+            assert path.read_bytes() == b"late\n"
+            assert not app._undo_stack
+        else:
+            assert path.read_bytes() == b"initial\n"
+            assert repo.git("show", ":README.md") == "initial\n"
+            await app.undo().wait()
+            assert path.read_bytes() == b"new\n"
+        assert repo.git("write-tree") == before
