@@ -379,3 +379,84 @@ async def test_slow_refresh_releases_paint_and_cancels_child(repo, eventually):
         assert isinstance(result[0], asyncio.CancelledError)
         assert stopped.is_set()
         assert not app._batch_count
+
+
+async def test_preview_waits_for_cancelled_reader_and_skips_superseded_paths(
+    repo, eventually, monkeypatch
+):
+    from lazysnake.config import Config
+    from lazysnake.ui.actions import views
+
+    for name in "abcd":
+        repo.write(name, "base\n")
+    repo.commit_all("four files")
+    for name in "abcd":
+        repo.write(name, f"changed-{name}\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test() as pilot:
+        view = app.diff_view
+        await eventually(lambda: view.current_fd and not app.workers)
+        started, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        calls = []
+        original = views.read_file_diff
+
+        async def observe(git, path, staged, context):
+            calls.append(path)
+            if path == "b":
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cleaning.set()
+                    while not release.is_set():
+                        try:
+                            await release.wait()
+                        except asyncio.CancelledError:
+                            continue
+            return await original(git, path, staged, context)
+
+        monkeypatch.setattr(views, "read_file_diff", observe)
+        try:
+            await pilot.press("j")
+            await eventually(started.is_set)
+            await pilot.press("j")
+            await eventually(cleaning.is_set)
+            await pilot.press("j")
+            await eventually(lambda: app.files_panel.selected_key() == ("d", False))
+            assert calls == ["b"]
+            assert view.current_fd is None
+        finally:
+            release.set()
+        await eventually(lambda: view.current_fd and view.current_fd.path == "d")
+        assert calls == ["b", "d"]
+        await pilot.press("enter", "space")
+        await eventually(lambda: bool(app.snapshot.staged_files))
+        assert repo.git("diff", "--cached", "--name-only").strip() == "d"
+
+
+async def test_navigation_burst_crosses_page_and_returns(repo, eventually):
+    from textual.events import Key
+
+    from lazysnake.config import Config
+
+    last = PAGE_SIZE + 6
+    for index in range(last + 1):
+        repo.write(f"file-{index:03}", "base\n")
+    repo.commit_all("more files than one page")
+    for index in range(last + 1):
+        repo.write(f"file-{index:03}", f"changed-{index}\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test(size=(80, 24)):
+        view = app.diff_view
+        await eventually(lambda: view.current_fd and not app.workers)
+        for key, target in (("j", last), ("k", 0)):
+            path = f"file-{target:03}"
+            for _ in range(last):
+                app.post_message(Key(key, key))
+            await eventually(lambda path=path: view.current_fd and view.current_fd.path == path)
+            assert app.files_panel.selected_key() == (path, False)
+            await app.wait_for_refresh()
+            assert any(
+                f"changed-{target}" in row.text for row in app.screen._compositor.render_strips()
+            )
+        assert not repo.git("diff", "--cached")

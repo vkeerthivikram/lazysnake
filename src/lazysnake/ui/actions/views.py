@@ -177,6 +177,7 @@ class MainViewMixin:
         # App-provided state and infrastructure; app.py is the owner.
         git: Git
         _recent_diffs: RecentDiffs
+        _preview_lock: asyncio.Lock
         main_source: str
         diff_context: int
         hide_whitespace: bool
@@ -196,7 +197,16 @@ class MainViewMixin:
 
     @work(exclusive=True, group="diff")
     async def refresh_main(self, *, navigating: bool = False) -> None:
-        """Render the main view for the current panel selection."""
+        """Let a superseded reader reap its child before starting another.
+
+        Exclusive workers request cancellation but don't wait for cleanup.
+        Queued cursor moves can be cancelled while waiting for this lock,
+        so a burst of keys cannot leave a subprocess per key in flight.
+        """
+        async with self._preview_lock:
+            await self._render_selection(navigating)
+
+    async def _render_selection(self, navigating: bool) -> None:
         if navigating and self.main_source == "files" and self.diff_view.current_fd:
             await self._navigate_files()
             return

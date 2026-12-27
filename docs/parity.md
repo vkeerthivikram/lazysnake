@@ -652,3 +652,19 @@ default-affinity comparison. The two environments should not be pooled.
 | Unstage to index | 7.6 | 9.5 | 1.25× | 9.2 | 1.21× |
 | Stage to status | 8.7 | 32.2 | 3.70× | 30.2 | 3.47× |
 | Unstage to status | 12.2 | 28.4 | 2.33× | 27.1 | 2.22× |
+
+### Rapid navigation under process pressure
+
+Use `scripts/compare_lazygit.py --burst --reps 70` with the pinned binary
+to send 70 consecutive j keys in one write and then 70 k keys in another.
+Each measurement covers the whole traversal through its destination diff.
+The fixture checks that the index and edited files remain unchanged.
+An exclusive preview worker alone could leave cancelled Git children
+exiting as new readers started. A shared lock now waits for that cleanup
+and lets superseded selections drop out of the queue.
+
+A source-only diagnostic with 500 commits and 73 tracked files previously
+hit process exhaustion during the return traversal. With serialization,
+four 125×42 sessions exited successfully (median 364.2 ms forward and
+449.5 ms back). These are stress-test results on the constrained host,
+without a paired LazyGit timing.

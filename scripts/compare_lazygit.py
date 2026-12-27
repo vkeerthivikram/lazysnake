@@ -9,7 +9,9 @@ screen paint. Verification and settling remain outside the action timings.
 With --navigation the fixture has two edited files, and j/k
 times include the next diff's unique changed text reaching the terminal.
 With --walk, j visits previously unseen tracked files before k retraces the path.
-No existing repository, personal Git config or remote is used.
+With --burst each direction is sent in a single write. Timings include all
+navigation keys through the destination diff. No existing repository,
+personal Git config or remote is used.
 """
 
 from __future__ import annotations
@@ -110,6 +112,7 @@ async def measure(
     long_diff: bool = False,
     *,
     walk: bool = False,
+    burst: bool = False,
     commits: int = 500,
     extra_files: int = 0,
 ) -> dict[str, list[float]]:
@@ -139,7 +142,7 @@ async def measure(
             marker = bytes([65 + i % 26, 65 + (i + i // 26) % 26]) * 4
             changed[path] = marker + b"\n"
             path.write_bytes(changed[path])
-        samples = {"startup": [], "first": [], "return": []}
+        samples = {"startup": [], "forward" if burst else "first": [], "return": []}
     elif navigation:
         (repo / "revision.txt").write_text("ZZZZZZ\n", newline="\n")
         samples = {"startup": [], "next": [], "previous": []}
@@ -167,7 +170,9 @@ async def measure(
                 raise RuntimeError(f"{command[0]} did not render the changed line")
         samples["startup"].append(elapsed(start))
         if navigation:
-            if walk:
+            if burst:
+                steps = [("forward", b"j" * reps, markers[-1]), ("return", b"k" * reps, markers[0])]
+            elif walk:
                 steps = [("first", b"j", marker) for marker in markers[1:]]
                 steps.extend(("return", b"k", marker) for marker in reversed(markers[:-1]))
             else:
@@ -250,7 +255,10 @@ def main() -> None:
     parser.add_argument("--navigation", action="store_true", help="measure j/k through diff output")
     parser.add_argument("--long-diff", action="store_true", help="use an 81-line insertion")
     parser.add_argument("--walk", action="store_true", help="visit new files then retrace with k")
+    parser.add_argument("--burst", action="store_true", help="walk each direction in one write")
     args = parser.parse_args()
+    if args.burst:
+        args.walk = True
     if args.walk:
         if args.long_diff:
             parser.error("--walk uses short changes only")
@@ -293,6 +301,7 @@ def main() -> None:
                             args.navigation,
                             args.long_diff,
                             walk=args.walk,
+                            burst=args.burst,
                             commits=args.commits,
                             extra_files=args.extra_files,
                         )

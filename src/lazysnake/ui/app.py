@@ -203,6 +203,7 @@ class LazysnakeApp(
         self._file_write_lock = asyncio.Lock()
         self._last_status_raw: str | None = None
         self._recent_diffs = RecentDiffs()
+        self._preview_lock = asyncio.Lock()
         self._last_preview_stamp: tuple[str, int, int, int, int] | None = None
         self._refresh_running = False
         self._refresh_token = 0
