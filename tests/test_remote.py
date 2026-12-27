@@ -169,3 +169,83 @@ async def test_force_delete_unmerged_branch(repo) -> None:
         await app.delete_branch(wip, force=True).wait()
         await pilot.pause()
         assert all(b.name != "wip" for b in app.branches)
+
+
+def _stack(repo):
+    repo.git("push", "-u", "origin", "main")
+    repo.git("switch", "-c", "feature")
+    repo.write("base", "feature\n")
+    repo.commit_all("first")
+    repo.git("push", "-u", "origin", "feature")
+    repo.git("switch", "main")
+    repo.write("second", "stacked\n")
+    repo.commit_all("second")
+    repo.git("switch", "feature")
+    repo.git("merge", "--no-edit", "main")
+    repo.write("third", "top\n")
+    repo.commit_all("third")
+
+
+async def test_stack_push_review_and_stale_branch(remote_repo, eventually):
+    from lazysnake.ui.modals import InputScreen
+
+    repo = remote_repo
+    _stack(repo)
+    old = repo.git("ls-remote", "--heads", "origin")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.snapshot.upstream)
+        for stale in (True, False):
+            await pilot.press("P")
+            await eventually(lambda: isinstance(app.screen, InputScreen))
+            await pilot.press("2", "enter")
+            await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+            assert "origin/main" in app.screen.prompt and "origin/feature" in app.screen.prompt
+            if stale:
+                repo.git("branch", "-f", "main", "HEAD")
+            await pilot.press("y")
+            await app.workers.wait_for_complete(w for w in app.workers if w.group == "action")
+            if stale:
+                assert repo.git("ls-remote", "--heads", "origin") == old
+                repo.git("branch", "-f", "main", "HEAD^^2")
+            else:
+                for name in ("feature", "main"):
+                    assert repo.git("rev-parse", name) == repo.git("rev-parse", "origin/" + name)
+
+
+async def test_pull_stack_advances_inactive_branch_with_undo(remote_repo, eventually):
+    repo = remote_repo
+    _stack(repo)
+    repo.git("push", "origin", "main", "feature")
+    new = repo.git("rev-parse", "main")
+    repo.git("branch", "-f", "main", "main^")
+    old = repo.git("rev-parse", "main")
+    repo.git("update-ref", "refs/remotes/origin/main", old.strip())
+    head = repo.git("rev-parse", "HEAD")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.snapshot.upstream)
+        await pilot.press("p")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        assert "origin/main" in app.screen.prompt
+        await pilot.press("y")
+        await app.workers.wait_for_complete(w for w in app.workers if w.group == "action")
+        assert repo.git("rev-parse", "main") == new
+        assert repo.git("rev-parse", "HEAD") == head
+        await app.undo().wait()
+        assert repo.git("rev-parse", "main") == old
+        await app.redo().wait()
+        assert repo.git("rev-parse", "main") == new
+
+
+async def test_pull_setup_sets_upstream(remote_repo, eventually):
+    repo = remote_repo
+    repo.git("push", "origin", "main")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.snapshot.oid)
+        await pilot.press("p")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        await pilot.press("y")
+        await app.workers.wait_for_complete(w for w in app.workers if w.group == "action")
+        assert app.snapshot.upstream == "origin/main"

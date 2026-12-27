@@ -215,6 +215,16 @@ On a committed diff line it looks for an open PR whose branch tip matches HEAD
 and builds a line link. New local lines cannot be linked. Lookup requires
 `gh` with access to the project. Confirm the lookup and browser launch separately.
 
+### Stacked branches
+
+When `P` finds outgoing ancestor branches on the same remote, choose `1` for
+the current branch or `2` for the stack. Review the tips and destination
+before confirming. Stack pushes require atomic push support and never force.
+After `p` pulls the current branch, review fast-forwards of other local
+ancestor branches. Each branch update can be undone separately. Git skips
+diverged branches and branches checked out in other worktrees during this
+step. With no upstream, review the suggested same-name tracking branch first.
+
 ### Custom patch
 
 In commit files, press `l` on a modified regular file. Mark individual changes

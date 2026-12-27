@@ -29,7 +29,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 
 | Context | Rows | Mapped | Limited | Open |
 | --- | ---: | --- | --- | --- |
-| [Global keybindings](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L9-L38) | 30 | 9-12, 15-20, 22-38 | 13-14, 21 | — |
+| [Global keybindings](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L9-L38) | 30 | 9-20, 22-38 | 21 | — |
 | [List panel navigation](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L44-L55) | 12 | 44-55 | — | — |
 | [Commit files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L61-L76) | 16 | 61-76 | — | — |
 | [Commit message](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L82-L87) | 6 | 82-87 | — | — |
@@ -52,7 +52,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | [Submodules](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L423-L431) | 9 | 423-431 | — | — |
 | [Tags](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L437-L449) | 13 | 437-449 | — | — |
 | [Worktrees](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L455-L460) | 6 | 455-460 | — | — |
-| **Total** | 342 | 339 | 3 | 0 |
+| **Total** | 342 | 341 | 1 | 0 |
 
 ## Local behavior and evidence
 
@@ -62,7 +62,13 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 command search, quit and three screen modes are available. `Alt+L` opens log options.
 `m` opens operation controls except where a local binding takes priority. `:` reviews a
 shell command, outside undo. Suspend needs terminal support. Edit config and restart to
-reload. Push and pull cover one branch at a time. `(` and `)` adjust rename detection.
+reload. Push offers a reviewed atomic push of the current branch and
+up to 32 outgoing ancestor branches on the same remote. Pull can set up a
+same-name upstream and then offers fast-forwards of inactive stacked branches
+after fetching. Each local update uses a separate guarded ref transaction.
+Divergence, other worktrees and nonstandard push mappings require separate
+review. See [stack plans](../src/lazysnake/git/stack.py) and
+[bare remote tests](../tests/test_remote.py). `(` and `)` adjust rename detection.
 `Alt+V` compares revisions and `R` reverses the pair inside the comparison. Patch,
 filter and changed-file options vary by view. Alt+J chooses a rendered file
 header without moving the source cursor in multi-file commit and stash

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 
     from lazysnake.git.models import RepoSnapshot
     from lazysnake.git.runner import Git
+    from lazysnake.git.stack import StackPlan
     from lazysnake.ui.panels import (
         BranchesPanel,
         CommandLog,
@@ -355,7 +356,11 @@ class RemoteActions:
         self.notify(f"Copied review link for {name}/{source}")
 
     async def run_git_stream(
-        self, *args: str, reviewed: RepoSnapshot | None = None, selected: Remote | None = None
+        self,
+        *args: str,
+        reviewed: RepoSnapshot | None = None,
+        selected: Remote | None = None,
+        stack: StackPlan | None = None,
     ) -> int:
         """Run git with live output streaming into the command log.
 
@@ -373,6 +378,12 @@ class RemoteActions:
                     effective = await self.git.run("remote", "get-url", "--", selected.name)
                     if not safe_url(selected.url) or not safe_url(effective.removesuffix("\n")):
                         raise GitError(["fetch"], 1, "", "Unsupported or credentialed remote URL.")
+                if stack:
+                    await stack.check(self.git)
+                if selected and reviewed and args[0] == "pull":
+                    ref = f"refs/heads/{reviewed.branch}"
+                    if (await self.git.run("for-each-ref", "--format=%(upstream)", ref)).strip():
+                        raise GitError(["pull"], 1, "", "The upstream changed. Review again.")
                 try:
                     snapshot = await self._checkpoint()
                 except GitError as err:
@@ -389,6 +400,8 @@ class RemoteActions:
                     raise GitError(
                         list(args), 1, "", "Branch or commit changed. Review the current tip."
                     )
+                if stack:
+                    await stack.check(self.git)
                 self.command_log.write_output(f"▸ {display}")
                 try:
                     code, _combined = await self.git.run_streaming(
@@ -429,11 +442,17 @@ class RemoteActions:
         return 0
 
     @work(exclusive=True, group="action")
-    async def pull(self) -> int:
-        if not self.snapshot.upstream:
+    async def pull(
+        self, *, setup: Remote | None = None, reviewed: RepoSnapshot | None = None
+    ) -> int:
+        reviewed = reviewed or self.snapshot
+        if not reviewed.upstream and not setup:
             self.notify("No upstream configured for this branch", severity="warning")
             return 1
-        code = await self.run_git_stream("pull", reviewed=self.snapshot)
+        args = ["pull"]
+        if setup:
+            args.extend(["--set-upstream", "--", setup.name, f"refs/heads/{reviewed.branch}"])
+        code = await self.run_git_stream(*args, reviewed=reviewed, selected=setup)
         if code != 0:
             self.notify("Pull failed — see command log", severity="error", timeout=10)
             self._last_status_raw = None
@@ -442,20 +461,110 @@ class RemoteActions:
         self.notify("Pulled")
         self._last_status_raw = None
         await self._refreshed()
+        if self.snapshot.branch == reviewed.branch:
+            await self._review_stack(self.snapshot, push=False)
         return 0
 
     def action_fetch(self) -> None:
         self.fetch()
 
     def action_pull(self) -> None:
-        self.pull()
+        if self.snapshot.upstream:
+            self.pull()
+        elif not self.snapshot.oid or self.snapshot.branch == "(detached)":
+            self.notify("Check out a local branch before pulling.", severity="warning")
+        else:
+            self.run_worker(self._pull_setup_flow(self.snapshot), group="action")
+
+    async def _pull_setup_flow(self, reviewed: RepoSnapshot) -> None:
+        try:
+            name = await self._remote_for()
+            remote = (await read_remotes(self.git)).get(name)
+        except GitError as err:
+            self.notify(str(err), severity="warning")
+            return
+        if not remote or not valid_name(name):
+            self.notify("Configure a remote before pulling.", severity="warning")
+            return
+        self.confirm(
+            f"Set upstream and pull {name}/{reviewed.branch} into {reviewed.branch} "
+            f"({(reviewed.oid or '')[:12]})?\nUndo cannot restore tracking settings.",
+            lambda: self.pull(setup=remote, reviewed=reviewed),
+        )
+
+    async def _review_stack(self, reviewed: RepoSnapshot, *, push: bool) -> None:
+        from lazysnake.git.stack import StackPlan
+        from lazysnake.ui.modals import InputScreen
+
+        try:
+            async with self._git_lock:
+                plan = await StackPlan.review(self.git, reviewed, push=push)
+        except GitError as err:
+            self.notify(str(err), severity="warning")
+            return
+        if not plan:
+            if push:
+                self.push(reviewed=reviewed)
+            return
+        if not push:
+            rows = "\n".join(
+                f"{c.local.name} {c.local.sha[:12]} → {c.target.name} {c.target.sha[:12]}"
+                for c in plan.updates
+            )
+            self.confirm(
+                f"Also fast-forward these stacked branches?\n{rows}\n"
+                "Each update has its own undo. Stops on the first failure.",
+                lambda: self.run_worker(self._advance_stack(plan), group="action"),
+            )
+            return
+
+        def choose(value: str | None) -> None:
+            if value not in ("1", "2"):
+                return
+            selected = plan
+            if value == "1":
+                from dataclasses import replace
+
+                selected = replace(plan, updates=plan.updates[:1])
+            rows = "\n".join(
+                f"{c.local.name} {c.local.sha[:12]} → {c.target.name} ({c.outgoing} outgoing)"
+                for c in selected.updates
+            )
+            self.confirm(
+                f"Push to {selected.destination}?\n{rows}\nRemote changes cannot be undone.",
+                lambda: self.push(reviewed=reviewed, stack=selected),
+            )
+
+        self.push_screen(
+            InputScreen(
+                f"Push {plan.current.name} alone (1) or include {len(plan.updates) - 1} stacked "
+                "branch(es) (2)? Review destinations next."
+            ),
+            choose,
+        )
+
+    async def _advance_stack(self, plan: StackPlan) -> None:
+        try:
+            async with self._git_lock:
+                await plan.check(self.git)
+        except GitError as err:
+            self.notify(str(err), severity="warning")
+            return
+        for change in plan.updates:
+            if not await self.mutate(
+                "update stacked branch",
+                ref_change=change,
+                success=f"Updated {change.local.name}",
+                refresh_on_error=True,
+            ):
+                return
 
     def action_push(self) -> None:
         if not self.snapshot.oid or self.snapshot.branch == "(detached)":
             self.notify("Check out a branch with a commit before pushing.", severity="warning")
             return
         if self.snapshot.upstream:
-            self.push()
+            self.run_worker(self._review_stack(self.snapshot, push=True), group="action")
             return
         self.run_worker(self._push_setup_flow(), group="action")
 
@@ -473,18 +582,19 @@ class RemoteActions:
     async def push(
         self,
         *,
+        stack: StackPlan | None = None,
         set_upstream: bool = False,
         remote: str | None = None,
         reviewed: RepoSnapshot | None = None,
     ) -> int:
         reviewed = reviewed or self.snapshot
-        args = ["push", "--progress"]
+        args = stack.push_args() if stack else ["push", "--progress"]
         if set_upstream:
             if remote is None:
                 remote = await self._remote_for()
             ref = f"refs/heads/{reviewed.branch}"
             args.extend(["--set-upstream", remote, f"{ref}:{ref}"])
-        code = await self.run_git_stream(*args, reviewed=reviewed)
+        code = await self.run_git_stream(*args, reviewed=reviewed, stack=stack)
         if code != 0:
             self.notify("Push failed — see command log", severity="error", timeout=10)
             self._last_status_raw = None
