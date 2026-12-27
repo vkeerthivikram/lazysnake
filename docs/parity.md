@@ -424,3 +424,41 @@ with the same Git executable.
 
 These checks leave other workflows, repository sizes, operating systems and
 latency under sustained input to be measured separately.
+
+### Cloud checkpoint on 2026-12-27
+
+LazySnake `a8c4950` compared with the LazyGit v0.69.0 Linux release
+(`2edbc5edcdf0fe93cdb046454191a621ed71dcbb`). Debian 13 x86-64,
+CPython 3.14.10, Textual 8.2.8, Git 2.56.1. Ran the terminal script above
+with the same archive built from this revision via `--zipapp dist/lazysnake.pyz`.
+Used default counts, 500 commits and 125×42 for each of the three scenarios.
+Each invocation exited 0. Startup has six observations per client per scenario.
+Action medians use 18 observations per direction. Ratios are LazySnake elapsed
+time divided by LazyGit elapsed time. A 90% speed target corresponds to at
+most 1.11× elapsed time. Lower is better.
+
+| Scenario and endpoint | LazyGit ms | Source ms | Source ratio | Archive ms | Archive ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single file startup | 92.1 | 705.3 | 7.66× | 628.1 | 6.82× |
+| Stage to index | 7.6 | 11.5 | 1.51× | 11.6 | 1.53× |
+| Unstage to index | 9.1 | 12.9 | 1.42× | 11.5 | 1.26× |
+| Two files startup | 99.8 | 566.8 | 5.68× | 630.0 | 6.31× |
+| Next to changed line | 8.2 | 22.4 | 2.73× | 22.4 | 2.73× |
+| Previous to changed line | 10.6 | 23.9 | 2.25× | 18.9 | 1.78× |
+| Long diff startup | 66.8 | 544.7 | 8.15× | 552.4 | 8.27× |
+| Next to long diff | 9.5 | 26.7 | 2.81× | 26.5 | 2.79× |
+| Previous to short diff | 8.1 | 21.3 | 2.63× | 22.1 | 2.73× |
+
+The headless script at the same revision with `--samples 10` exited 0.
+After imports, one startup took 204.0 ms. Medians including paint were
+55.5 ms for staging, 53.7 ms for unstaging and 35.5 ms for forced refresh.
+The unchanged poll took 6.1 ms. These are separate LazySnake measurements.
+The terminal index benchmark excludes redraw and cannot establish paint parity.
+
+**Performance roadmap.** Profile Python and Textual imports separately from
+mounting lists and the first Git status. Measure the input-to-diff path with
+both short and long changes, distinguishing subprocess time from frame
+scheduling. Keep real index checks, cancellation cleanup and undo validation
+in place. Repeat paired runs after each change and measure additional
+repository sizes before drawing broader conclusions. Shared cloud CPU load
+varies between sessions. These samples miss the 90% target in every row.
