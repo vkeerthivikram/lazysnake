@@ -400,20 +400,19 @@ def test_render_cap_note_singular_and_plural() -> None:
 
 async def test_poll_gated_under_any_modal(repo) -> None:
     app = LazysnakeApp(Git(repo.root))
-    async with app.run_test() as pilot:
-        await app.refresh_state().wait()
-        await pilot.pause()
+    async with app.run_test():
+        await app._refreshed()
+        # A modal the old four-class allowlist missed.
+        await app.push_screen(SubmodulesScreen([]))
         calls: list[bool] = []
         app.refresh_state = lambda force=False: calls.append(force)  # type: ignore[method-assign]
-
-        # A modal the old four-class allowlist missed.
-        app.push_screen(SubmodulesScreen([]))
-        await pilot.pause()
         app._poll_status()
         assert calls == []
 
-        app.pop_screen()
-        await pilot.pause()
+        await app.pop_screen()
+        # A real interval tick can run during dismissal. Count just the
+        # explicit synchronous poll once the main screen owns input again.
+        calls.clear()
         app._poll_status()
         assert calls == [False]
 

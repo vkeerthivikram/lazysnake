@@ -983,3 +983,76 @@ async def test_incomplete_byte_check_blocks_full_capture(repo, monkeypatch):
     with pytest.raises(GitError, match="Incomplete worktree byte comparison"):
         await capture(git, None)
     assert not repo.git("status", "--porcelain")
+
+
+async def test_full_undo_keeps_force_added_index_and_worktree_distinct(repo):
+    repo.write(".gitignore", "generated/\n")
+    repo.commit_all("ignore generated files")
+    path = repo.write("generated/tracked", "staged\n")
+    untouched = repo.write("generated/other", "ignored\n")
+    repo.git("add", "-f", "--", "generated/tracked")
+    path.write_bytes(b"working\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await app._refreshed()
+        await app.commit("force added").wait()
+        tip = repo.git("rev-parse", "HEAD")
+        assert repo.git("show", "HEAD:generated/tracked") == "staged\n"
+        await app.undo().wait()
+        assert repo.git("rev-parse", "HEAD") != tip
+        assert repo.git("show", ":generated/tracked") == "staged\n"
+        assert path.read_bytes() == b"working\n"
+        assert untouched.read_bytes() == b"ignored\n"
+        path.write_bytes(b"later\n")
+        await app.redo().wait()
+        assert repo.git("rev-parse", "HEAD") != tip
+        assert path.read_bytes() == b"later\n"
+        assert app._redo_stack
+
+
+async def test_force_added_working_change_blocks_full_restore(repo):
+    repo.write(".gitignore", "generated/\n")
+    repo.commit_all("ignore generated files")
+    path = repo.write("generated/tracked", "staged\n")
+    repo.git("add", "-f", "--", "generated/tracked")
+    git = Git(repo.root)
+    first = await capture(git, None)
+    path.write_bytes(b"later\n")
+    second = await capture(git, first.worktree_commit)
+    assert first.restore_key() != second.restore_key()
+
+
+@pytest.mark.parametrize("name", ["generated/-a[1]", "generated/with space", "generated/å"])
+async def test_force_added_snapshot_never_includes_ignored_siblings(repo, name):
+    repo.write(".gitignore", "generated/\n")
+    repo.commit_all("ignore directory")
+    repo.write("generated/unrelated", "ignored sibling\n")
+    path = repo.write(name, "index\n")
+    repo.git("--literal-pathspecs", "add", "--force", "--", name)
+    path.write_bytes(b"worktree\n")
+    git = Git(repo.root)
+    snap = await capture(git, None)
+    entries = await git.run(
+        "ls-tree", "-rz", "--name-only", snap.worktree_commit, "--", "generated"
+    )
+    assert entries.split("\0") == [name, ""]
+    assert await git.run("show", f"{snap.worktree_commit}:{name}") == "worktree\n"
+    assert await git.run("show", f":{name}") == "index\n"
+    path.unlink()
+    gone = await capture(git, snap.worktree_commit)
+    assert not await git.run("ls-tree", "-r", gone.worktree_commit, "--", "generated")
+
+
+async def test_incomplete_ignored_index_listing_blocks_capture(repo, monkeypatch):
+    git = Git(repo.root)
+    original = git.run
+
+    async def truncated(*args, **kwargs):
+        if args[:3] == ("ls-files", "--cached", "--ignored"):
+            return "", True
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(git, "run", truncated)
+    with pytest.raises(GitError, match="Incomplete list of tracked ignored paths"):
+        await capture(git, None)
+    assert not repo.git("show-ref", SNAPSHOT_REF, check=False)

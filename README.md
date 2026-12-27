@@ -371,8 +371,11 @@ costly in large repositories. LazySnake cannot lock out another program writing
 during the operation. Avoid concurrent writers and keep backups of ignored files.
 
 Full checkpoints include HEAD, ref tips, the exact index
-(including conflict stages), merge and rebase state, non-ignored worktree
-content including untracked files, and the stash list. Snapshots are stored
+(including conflict stages), merge and rebase state, tracked working files,
+non-ignored untracked files and the stash list. A path staged with
+`git add -f` is tracked even if an ignore rule matches it. Full checkpoints
+include its working copy. A tracked ignored entry list over 16 MiB blocks
+capture. Snapshots are stored
 as Git objects under a private local ref, `refs/lazysnake/snapshots`.
 This can use significant disk space for large untracked files. Ignore
 secrets and build outputs **before** opening a repository. Avoid pushing

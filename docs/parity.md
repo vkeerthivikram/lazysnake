@@ -85,7 +85,10 @@ local config metadata and context must still match. This is a display
 optimization only. Hunk and line mutations recheck the actual Git diff.
 See [navigation tests](../tests/test_diff_tools.py). Session
 checkpoints compare raw regular-file bytes as well as normalized trees,
-index entries, refs and operation state against a post-action snapshot. Ctrl+E then Alt+U or Alt+Y
+index entries, refs and operation state against a post-action snapshot.
+New force-added paths retain both their staged content and working copy.
+Other ignored files in the same directory stay outside the checkpoint.
+Ctrl+E then Alt+U or Alt+Y
 reviews undo or redo across sessions using the last 500 current-branch reflog
 entries. This moves only the branch tip, leaving the index and worktree intact.
 Detached HEAD, expired records and active operations are excluded. See
@@ -736,3 +739,59 @@ sessions. Keep these results separate from the other worker. Page
 remounting and per-key event processing still need work. Tests cover
 the highlight after crossing pages and queuing Space immediately after
 a direction change, including undo after another edit.
+
+### Paired terminal checkpoint at `186d606`
+
+On the second Debian 13 x86-64 Cloud worker, repeated all seven
+`38efa65` scenarios using Python 3.14.11, Textual 8.2.8 and Git 2.56.1
+with the checksum-verified LazyGit v0.69.0 Linux x86-64 release
+(`2edbc5edcdf0fe93cdb046454191a621ed71dcbb`). Each command exited 0.
+The terminal was 125×42 for every client. Each scenario used six sessions
+per client in alternating order. Walk measured 60 steps per direction,
+burst six complete 70-key traversals per direction, and the other scenarios
+18 samples per action. Ratios use the displayed medians. Measurements
+from different Cloud workers are not directly comparable.
+
+| Scenario and endpoint | LazyGit ms | Source ms | Source ratio | Archive ms | Archive ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single file startup | 87.9 | 800.7 | 9.11× | 823.9 | 9.37× |
+| Stage to index | 6.3 | 10.4 | 1.65× | 11.3 | 1.79× |
+| Unstage to index | 8.7 | 10.5 | 1.21× | 10.6 | 1.22× |
+| Stage to status | 10.7 | 47.4 | 4.43× | 38.2 | 3.57× |
+| Unstage to status | 11.7 | 40.6 | 3.47× | 38.8 | 3.32× |
+| Two files startup | 85.2 | 665.3 | 7.81× | 895.8 | 10.51× |
+| Next to changed line | 11.3 | 21.7 | 1.92× | 18.4 | 1.63× |
+| Previous to changed line | 13.1 | 15.2 | 1.16× | 18.5 | 1.41× |
+| Long diff startup | 172.8 | 880.8 | 5.10× | 997.0 | 5.77× |
+| Next to long diff | 20.2 | 35.4 | 1.75× | 33.9 | 1.68× |
+| Previous to short diff | 19.9 | 29.5 | 1.48× | 31.1 | 1.56× |
+| Larger repository startup | 153.0 | 721.9 | 4.72× | 883.0 | 5.77× |
+| Large stage to index | 15.7 | 16.5 | 1.05× | 14.1 | 0.90× |
+| Large unstage to index | 14.2 | 14.5 | 1.02× | 16.0 | 1.13× |
+| Large stage to status | 18.9 | 60.1 | 3.18× | 59.1 | 3.13× |
+| Large unstage to status | 19.2 | 53.3 | 2.78× | 56.2 | 2.93× |
+| Larger navigation startup | 84.1 | 712.8 | 8.48× | 900.5 | 10.71× |
+| Large next to changed line | 16.4 | 24.0 | 1.46× | 21.8 | 1.33× |
+| Large previous to changed line | 18.9 | 18.2 | 0.96× | 20.1 | 1.06× |
+| Eleven edited files startup | 79.2 | 842.8 | 10.64× | 969.8 | 12.24× |
+| First visit via j | 11.3 | 26.3 | 2.33× | 25.9 | 2.29× |
+| Return via k | 13.2 | 23.5 | 1.78× | 25.4 | 1.92× |
+| Burst startup | 95.4 | 1196.1 | 12.54× | 1179.1 | 12.36× |
+| 70 keys forward | 29.0 | 303.6 | 10.47× | 276.1 | 9.52× |
+| 70 keys back | 19.7 | 358.8 | 18.21× | 369.5 | 18.76× |
+
+On the 5,000-commit, 1,002-file fixture, source index publication reached
+95.2% of LazyGit speed for stage and 97.9% for unstage. Archive stage and
+both clients' previous-file navigation also met the 90% target on that
+fixture. No other endpoint did. This result varied between machines and
+runs, including for the baseline client. It does not imply overall speed
+parity. In particular the status label took 2.78–4.43× as long for source
+and first visits still require a Git read.
+
+The separate headless ten-sample run with `--checkpoints` exited 0. Median
+unchanged poll, forced refresh, stage and unstage including paint took 7.1,
+99.9, 99.4 and 92.1 ms respectively. Full capture and capture plus verify
+took 65.9 and 72.0 ms. This predates the tracked ignored entry check.
+The next priorities are measuring redundant layout work after publication,
+page construction on sustained navigation and startup imports. Repeat the
+comparison after each change with the index lock and undo guards enabled.

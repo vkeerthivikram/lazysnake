@@ -59,6 +59,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Remote management, review links, staged-only and keep-index stashes,
   applying with the index and creating a branch from a stash.
 
+### Fixed
+
+- Preserve the working copy of a newly force-added file during full undo
+  and detect subsequent edits before redo.
+
 ### Changed
 
 - Use index-only undo for ordinary hunk and line staging so later file edits survive.

@@ -4,7 +4,7 @@ A snapshot captures everything a mutating git action is about to disturb:
 
 * ``HEAD`` position,
 * the index, as a tree (``git write-tree``),
-* the tracked+untracked worktree content (non-ignored), as a commit built
+* tracked and non-ignored untracked working files, as a commit built
   through a temporary index so the real one is never touched,
 * the stash list.
 
@@ -183,6 +183,17 @@ async def capture(
                     max_output_bytes=16 * 1024 * 1024,
                 )
             )
+            ignored_entries = reads.create_task(
+                git.run(
+                    "ls-files",
+                    "--cached",
+                    "--ignored",
+                    "--exclude-standard",
+                    "--stage",
+                    "-z",
+                    max_output_bytes=16 * 1024 * 1024,
+                )
+            )
             stash = reads.create_task(read_stashes(git))
     except ExceptionGroup as errors:
         # Callers report the failing Git command and block the mutation.
@@ -199,6 +210,9 @@ async def capture(
     # write-tree omits assume-unchanged, skip-worktree, intent-to-add and
     # resolve-undo records. Include the logical entries without stat cache
     # churn. For very large or unmerged indexes compare exact bytes instead.
+    ignored, incomplete = ignored_entries.result()
+    if incomplete:
+        raise _snapshot_error("read index", "Incomplete list of tracked ignored paths.")
     listing, truncated = entries.result()
     unmerged = listing.startswith(("M ", "m ")) or "\0M " in listing or "\0m " in listing
     if truncated and not unmerged:
@@ -227,6 +241,19 @@ async def capture(
             await git.run("read-tree", "HEAD", env_extra=env)
         else:
             await git.run("read-tree", "--empty", env_extra=env)
+        # HEAD lacks newly force-added paths. Without them, add -A skips
+        # their working copies, so undo can erase an unstaged or later edit.
+        # Seed only tracked entries, never force-add an ignored directory.
+        if ignored:
+            await git.run(
+                "update-index",
+                "--add",
+                "--replace",
+                "-z",
+                "--index-info",
+                input=ignored,
+                env_extra=env,
+            )
         await git.run("add", "-A", "--", ":/", env_extra=env)
         tree = (await git.run("write-tree", env_extra=env)).strip()
         raw_digest = await _worktree_bytes(git, env)
