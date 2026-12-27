@@ -308,3 +308,30 @@ async def test_checkout_historical_path_updates_both_copies_or_neither(repo, eve
             await app.undo().wait()
             assert path.read_bytes() == b"new\n"
         assert repo.git("write-tree") == before
+
+
+@pytest.mark.parametrize("name", ["[sample].py", "Makefile"])
+async def test_open_other_associations_requires_explicit_trust(repo, eventually, monkeypatch, name):
+    from lazysnake.ui import file_options
+
+    opened = []
+
+    async def capture(path):
+        opened.append(path)
+
+    monkeypatch.setattr(file_options, "open_document", capture)
+    repo.write(name, "sample\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.files_panel.selected_item)
+        original = app.screen
+        await pilot.press("O")
+        await eventually(lambda: isinstance(app.screen, InputScreen))
+        assert "execute" in app.screen.prompt
+        await pilot.press("y", "enter")
+        await eventually(lambda: app.screen is original)
+        assert not opened
+        await pilot.press("O")
+        await eventually(lambda: isinstance(app.screen, InputScreen))
+        await pilot.press("O", "P", "E", "N", "enter")
+        await eventually(lambda: opened == [repo.root.resolve() / name])

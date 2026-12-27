@@ -70,34 +70,9 @@ def request_open(app: LazysnakeApp, path: str) -> None:
             or not target.is_file()
             or not path.isprintable()
             or ".git" in path.casefold().split("/")
-            or target.suffix.casefold()
-            not in {
-                ".txt",
-                ".md",
-                ".rst",
-                ".csv",
-                ".json",
-                ".yaml",
-                ".yml",
-                ".toml",
-                ".ini",
-                ".xml",
-                ".log",
-                ".diff",
-                ".patch",
-                ".pdf",
-                ".png",
-                ".jpg",
-                ".jpeg",
-                ".bmp",
-                ".gif",
-                ".webp",
-                ".mp3",
-                ".mp4",
-                ".wav",
-                ".mov",
-                ".webm",
-            }
+            or Path(path).is_absolute()
+            or ".." in Path(path).parts
+            or not str(target).isprintable()
         ):
             raise ValueError
         reviewed = target.stat()
@@ -113,6 +88,8 @@ def request_open(app: LazysnakeApp, path: str) -> None:
                 or not target.is_file()
                 or not os.path.samestat(current, reviewed)
                 or current.st_mtime_ns != reviewed.st_mtime_ns
+                or current.st_ctime_ns != reviewed.st_ctime_ns
+                or current.st_mode != reviewed.st_mode
                 or current.st_size != reviewed.st_size
             ):
                 raise ValueError
@@ -121,6 +98,52 @@ def request_open(app: LazysnakeApp, path: str) -> None:
         except (OSError, RuntimeError, ValueError):
             pass
         app.notify("Could not open this file.", severity="error")
+
+    if (
+        target.suffix.casefold()
+        not in {
+            ".txt",
+            ".md",
+            ".rst",
+            ".csv",
+            ".json",
+            ".yaml",
+            ".yml",
+            ".toml",
+            ".ini",
+            ".xml",
+            ".log",
+            ".diff",
+            ".patch",
+            ".pdf",
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".bmp",
+            ".gif",
+            ".webp",
+            ".mp3",
+            ".mp4",
+            ".wav",
+            ".mov",
+            ".webm",
+        }
+        or reviewed.st_mode & 0o111
+    ):
+        from lazysnake.ui.modals import InputScreen
+
+        def accept(response: str | None) -> None:
+            if response == "OPEN":
+                app.run_worker(launch())
+
+        app.push_screen(
+            InputScreen(
+                f"Your desktop may execute this file as a program.\n{target}\n"
+                "Type OPEN only if you trust this file and its default application."
+            ),
+            accept,
+        )
+        return
 
     app.confirm(
         f"Open {target} in its default application? Only open trusted files.",

@@ -31,15 +31,15 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | --- | ---: | --- | --- | --- |
 | [Global keybindings](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L9-L38) | 30 | 9-12, 15-20, 22-38 | 13-14, 21 | — |
 | [List panel navigation](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L44-L55) | 12 | 44-55 | — | — |
-| [Commit files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L61-L76) | 16 | 61-64, 66-76 | 65 | — |
+| [Commit files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L61-L76) | 16 | 61-76 | — | — |
 | [Commit message](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L82-L87) | 6 | 82-87 | — | — |
 | [Commit summary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L93-L94) | 2 | 93-94 | — | — |
 | [Commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L100-L139) | 40 | 100-139 | — | — |
 | [Confirmation panel](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L145-L147) | 3 | 145-147 | — | — |
-| [Files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L153-L182) | 30 | 153-162, 164-182 | 163 | — |
+| [Files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L153-L182) | 30 | 153-182 | — | — |
 | [Input prompt](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L188-L189) | 2 | 188-189 | — | — |
 | [Local branches](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L195-L222) | 28 | 195-222 | — | — |
-| [Main panel (merging)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L228-L241) | 14 | 228-236, 238-241 | 237 | — |
+| [Main panel (merging)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L228-L241) | 14 | 228-241 | — | — |
 | [Main panel (normal)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L247-L273) | 27 | 247-273 | — | — |
 | [Menu](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L279-L281) | 3 | 279-281 | — | — |
 | [Reflog](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L287-L303) | 17 | 287-303 | — | — |
@@ -52,7 +52,7 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | [Submodules](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L423-L431) | 9 | 423-431 | — | — |
 | [Tags](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L437-L449) | 13 | 437-449 | — | — |
 | [Worktrees](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L455-L460) | 6 | 455-460 | — | — |
-| **Total** | 342 | 336 | 6 | 0 |
+| **Total** | 342 | 339 | 3 | 0 |
 
 ## Local behavior and evidence
 
@@ -143,8 +143,10 @@ Alt+Left and Alt+Right revisit selections by path. In Files and Diff, `C`
 opens a temporary message in the Git editor, `Alt+H` reviews a commit that skips
 pre-commit and commit-msg hooks, and `Alt+X` suggests fixup targets from staged lines or
 recent path history. `g` and `Alt+R` review reset to upstream and HEAD. `O`
-uses the desktop file association for common documents and media after
-confirmation. Scripts, unknown extensions and symlinks are excluded. See
+opens a regular working file with its desktop association. Common documents
+and media require confirmation. For other types and executable files, type
+`OPEN` to acknowledge possible execution. Links and paths outside the repository
+are excluded. Tests simulate the desktop handler. See
 [viewer](../src/lazysnake/ui/file_options.py).
 
 Code [actions/files](../src/lazysnake/ui/actions/files.py), [panels](../src/lazysnake/ui/panels.py),
@@ -193,7 +195,7 @@ Code [panels](../src/lazysnake/ui/panels.py) · Tests [diff tools](../tests/test
 or both sides, undo or redo a choice, preview, edit externally and stage. `i` locates
 origins when the selected side matches a unique block and its commit can be verified.
 Alt+Left and Alt+Right revisit blocks. `O` opens the working document, with the
-same limitations as Files. Use `h/l` and `I` to open the newest verified
+same confirmation as Files. Use `h/l` and `I` to open the newest verified
 origin and highlight the corresponding lines. For an empty side the lookup
 requires unique base text and searches up to 64 non-merge file revisions
 within a 2 MiB history limit.
@@ -204,7 +206,7 @@ Code [conflicts](../src/lazysnake/ui/conflicts.py),
 [conflict editor](../tests/test_conflict_editor.py), [snapshot undo](../tests/test_snapshot_undo.py)
 
 **Commit files.** Filter paths, fold folders, copy paths and patches or include selected
-files in a patch. `o` previews the historical file internally and `O` opens the current document with the Files restrictions. `e` edits the current
+files in a patch. `o` previews the historical file internally and `O` opens the current document with the Files confirmation. `e` edits the current
 tracked file. `D` runs a configured diff tool. `c` checks out the selected regular file to both the index and working tree,
 matching the pinned checkout command. `r` restores an eligible clean or absent
 path without changing the index and uses the older version for deletions. In a single
