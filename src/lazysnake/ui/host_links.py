@@ -34,6 +34,8 @@ class HostLinksScreen(ModalScreen[None]):
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "dismiss", "Back"),
         ("y", "copy", "Copy link"),
+        ("g", "lookup", "Find GitHub pull requests"),
+        ("c", "create", "Create request"),
         ("o", "open", "Open link"),
         ("r", "remote", "Next remote"),
         ("n", "edit('number')", "Request number"),
@@ -62,7 +64,7 @@ class HostLinksScreen(ModalScreen[None]):
             yield Label(id="host-url", markup=False)
             yield Label(
                 "Enter open after confirmation  y copy  r remote  n request number\n"
-                "s source  b base  t title  Esc back · New requests open an unsent form",
+                "s source  b base  t title  c new draft  g GitHub PR lookup  Esc back",
                 id="host-hint",
             )
 
@@ -126,6 +128,65 @@ class HostLinksScreen(ModalScreen[None]):
             self._refresh_links("number" if key == "number" else "create")
 
         self.app.push_screen(InputScreen(prompts[key], prefill=self.options[key]), submit)
+
+    def action_create(self) -> None:
+        if any(link.kind == "create" for link in self.links):
+            self._refresh_links("create")
+            self.action_open()
+        else:
+            self.notify("Choose a valid source and base first.", severity="warning")
+
+    def action_lookup(self) -> None:
+        from lazysnake.git.remote import provider_base
+
+        remote = self.remotes[0]
+        base = provider_base(remote.url) or ""
+        if not base.startswith("https://github.com/") or not self.target.sha:
+            self.notify("Select a GitHub remote and a commit.", severity="warning")
+            return
+        target = self.target
+        description = f"commit {target.sha}"
+        if target.line:
+            description = f"branch {target.branch} at {target.sha} (line {target.line})"
+
+        def confirm(ok: bool | None) -> None:
+            if ok:
+                self._lookup(remote, target)
+
+        self.app.push_screen(
+            ConfirmScreen(
+                f"Use gh to query {base} for pull requests for {description}?", danger=False
+            ),
+            confirm,
+        )
+
+    @work(exclusive=True, group="review-lookup")
+    async def _lookup(self, remote: Remote, target: LinkTarget) -> None:
+        from lazysnake.git.hosting import github_reviews
+
+        try:
+            if (await read_remotes(self.git)).get(remote.name) != remote:
+                self.notify("Remote changed. Reopen links.", severity="warning")
+                return
+            links = await github_reviews(remote, target)
+        except (OSError, ValueError, GitError):
+            self.notify(
+                "Lookup failed. Check GitHub CLI access or enter a PR number.", severity="warning"
+            )
+            return
+        if self.app.screen is not self or self.remotes[0] != remote:
+            return
+        if not links:
+            self.notify(
+                "No matching PR. Line links require a published branch at this exact commit.",
+                severity="warning",
+            )
+            return
+        self._refresh_links("")
+        self.links.extend(links)
+        self.menu.add_options(Text(link.label) for link in links)
+        self.menu.highlighted = len(self.links) - len(links)
+        self._show_url()
 
     def action_copy(self) -> None:
         if self.selected:

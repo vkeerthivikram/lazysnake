@@ -476,3 +476,16 @@ async def test_run_streaming_timeout_kills_ssh_helper_descendant(repo, tmp_path:
         await asyncio.sleep(0.02)
     else:
         raise AssertionError(f"SSH helper descendant {pid} survived timeout")
+
+
+async def test_helper_bounded_failure_and_timeout():
+    import sys
+
+    helper = runner_module.run_helper
+    assert await helper(sys.executable, "-c", "print(42)") in (b"42\n", b"42\r\n")
+    with pytest.raises(OSError):
+        await helper(sys.executable, "-c", "print('x' * 70000)")
+    with pytest.raises(OSError):
+        await helper(sys.executable, "-c", "raise SystemExit(1)")
+    with pytest.raises(TimeoutError):
+        await helper(sys.executable, "-c", "import time; time.sleep(20)", timeout=0.1)

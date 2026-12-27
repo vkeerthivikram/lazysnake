@@ -197,6 +197,15 @@ branch, even when the names differ. Copying a review link leaves publishing
 the branch and opening the review to you. Staged-only stash needs a Git
 version that supports `git stash push --staged`.
 
+### Pull requests
+
+Press `Alt+O` on a branch and `c` to review the new request URL. Use `s`,
+`b` and `t` to edit source, base and title. Submit in the browser.
+On a commit, `Alt+O` then `g` offers a GitHub CLI lookup by SHA.
+On a committed diff line it looks for an open PR whose branch tip matches HEAD
+and builds a line link. New local lines cannot be linked. Lookup requires
+`gh` with access to the project. Confirm the lookup and browser launch separately.
+
 ### Commits and history
 
 | Keys | Action |

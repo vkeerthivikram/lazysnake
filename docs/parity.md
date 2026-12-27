@@ -34,25 +34,25 @@ cherry-pick in LazySnake. Check the active panel before using familiar keys.
 | [Commit files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L61-L76) | 16 | 61-62, 64, 66-69, 71-76 | 63, 65, 70 | — |
 | [Commit message](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L82-L87) | 6 | 82-87 | — | — |
 | [Commit summary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L93-L94) | 2 | 93-94 | — | — |
-| [Commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L100-L139) | 40 | 100-122, 124-139 | 123 | — |
+| [Commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L100-L139) | 40 | 100-139 | — | — |
 | [Confirmation panel](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L145-L147) | 3 | 145-147 | — | — |
 | [Files](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L153-L182) | 30 | 153-162, 164-182 | 163 | — |
 | [Input prompt](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L188-L189) | 2 | 188-189 | — | — |
-| [Local branches](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L195-L222) | 28 | 195-201, 203-222 | 202 | — |
+| [Local branches](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L195-L222) | 28 | 195-222 | — | — |
 | [Main panel (merging)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L228-L241) | 14 | 228-235, 238-241 | 236-237 | — |
-| [Main panel (normal)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L247-L273) | 27 | 247-254, 256-261, 263-273 | 255, 262 | — |
+| [Main panel (normal)](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L247-L273) | 27 | 247-254, 256-273 | 255 | — |
 | [Menu](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L279-L281) | 3 | 279-281 | — | — |
 | [Reflog](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L287-L303) | 17 | 287-303 | — | — |
 | [Remote branches](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L309-L324) | 16 | 309-324 | — | — |
 | [Remotes](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L330-L337) | 8 | 330-337 | — | — |
-| [Secondary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L343-L367) | 25 | 343-348, 350-355, 357-367 | 349, 356 | — |
+| [Secondary](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L343-L367) | 25 | 343-348, 350-367 | 349 | — |
 | [Stash](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L373-L382) | 10 | 373-382 | — | — |
 | [Status](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L388-L393) | 6 | 388-393 | — | — |
 | [Sub-commits](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L399-L417) | 19 | 399-417 | — | — |
 | [Submodules](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L423-L431) | 9 | 423-431 | — | — |
 | [Tags](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L437-L449) | 13 | 437-449 | — | — |
 | [Worktrees](https://github.com/jesseduffield/lazygit/blob/v0.69.0/docs/keybindings/Keybindings_en.md?plain=1#L455-L460) | 6 | 455-460 | — | — |
-| **Total** | 342 | 319 | 23 | 0 |
+| **Total** | 342 | 323 | 19 | 0 |
 
 ## Local behavior and evidence
 
@@ -151,7 +151,11 @@ the app. `E` edits the working file externally. Whitespace filtering is read-onl
 Whole-file context falls back on oversized input. Sidebar jumps use panel selections.
 The three commit alternatives under Files work here too. `Alt+O` links verified HEAD
 lines. `a` switches persistent hunk/line mode for Space and discard. `u` displays
-the HEAD message. PR line anchors remain incomplete.
+the HEAD message. Use Alt+O then g on either side to find the open GitHub PR
+for the tracked branch at the exact HEAD. The link targets the committed line
+on the right side of the published diff. Additions absent from HEAD have no
+published line. GitHub may omit unchanged lines and large diffs. The anchor format
+is undocumented and live browser rendering is unverified.
 
 Code [panels](../src/lazysnake/ui/panels.py), [actions/files](../src/lazysnake/ui/actions/files.py),
 [diff tools](../src/lazysnake/ui/diff_tools.py), [patch editor](../src/lazysnake/ui/patch_editor.py),
@@ -206,8 +210,9 @@ suffix and all unpublished work. A conflict leaves the source tip in place.
 See [move tests](../tests/test_move_base.py). The
 inspector copies hashes, metadata and complete patches including binary changes.
 `Alt+D` reviews the configured difftool.
-`Alt+O` links a commit. PR search uses
-a branch or request number and cannot resolve an arbitrary selected commit.
+`Alt+O` links a commit. In provider links, g requests confirmation before using
+GitHub CLI to find PRs associated with the selected SHA. Choose a result and
+confirm the browser URL. No automatic lookup runs during navigation.
 `Alt+C` folds a commit into its parent and keeps the child message. `Alt+B`
 marks the base for the next branch rebase. `Alt+E` opens a reviewed editor and
 returns the message for approval before rewriting history. `Alt+A` sets or resets
@@ -266,7 +271,9 @@ use a guarded ref update and cannot be checked out in another worktree.
 See [upstream tests](../tests/test_upstream.py). `Alt+F` starts or finishes
 local Git Flow branches and keeps the source branch. `Alt+M` moves unpublished work with
 the limits described under Commits. `Alt+O` searches by branch or opens a numbered
-request. Edit source, base and title before opening an unsent creation form. `y` in the
+request. Press c for the creation form using the selected upstream.
+Source, base and title are editable before opening. As in the pinned branch action,
+the provider handles submission. `y` in the
 links menu copies the chosen URL. Browser actions support eligible github.com and
 gitlab.com remotes. Submission and live status stay with the host.
 

@@ -588,3 +588,26 @@ class Git:
             await terminate_process(proc)
             raise
         return proc.returncode or 0, "\n".join(combined)
+
+
+async def run_helper(*argv: str, timeout: float = 12) -> bytes:
+    """Run a noninteractive helper with bounded output and the same cleanup as Git."""
+    proc = await start_process(
+        asyncio.create_subprocess_exec(
+            *argv,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            **_spawn_options(),
+        )
+    )
+    try:
+        output, truncated, _, _ = await asyncio.wait_for(
+            _communicate_capped(proc, None, 65536), timeout
+        )
+    except (TimeoutError, asyncio.CancelledError):
+        await terminate_process(proc)
+        raise
+    if proc.returncode != 0 or truncated:
+        raise OSError("Helper failed or returned too much output")
+    return output

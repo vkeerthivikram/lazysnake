@@ -160,3 +160,89 @@ async def test_line_permalinks_map_through_index_and_skip_additions(repo, eventu
         await eventually(lambda: isinstance(app.screen, HostLinksScreen))
         assert app.screen.selected.url == url
         assert "line" not in {link.kind for link in app.screen.links}
+
+
+async def test_review_lookup_requires_approval_and_pins_number(
+    repo, eventually, browser, monkeypatch
+):
+    from lazysnake.git import runner
+
+    calls = []
+
+    async def lookup(*args):
+        calls.append(args)
+        return b"17\n24\n"
+
+    monkeypatch.setattr(runner, "run_helper", lookup)
+    repo.git("remote", "add", "origin", GITHUB)
+    old = repo.git("rev-parse", "HEAD").strip()
+    repo.git("commit", "--allow-empty", "-m", "newer")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: len(app.commits) == 2)
+        await pilot.press("3", "down", "alt+o")
+        await eventually(lambda: isinstance(app.screen, HostLinksScreen))
+        links = app.screen
+        await pilot.press("g")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        assert not calls and old in app.screen.prompt
+        await pilot.press("y")
+        await eventually(lambda: links.selected.kind == "resolved")
+        assert calls == [
+            (
+                "gh",
+                "api",
+                "--hostname",
+                "github.com",
+                f"repos/owner/project/commits/{old}/pulls",
+                "--jq",
+                ".[].number",
+            )
+        ]
+        assert not browser
+        await pilot.press("down", "enter", "y")
+        await eventually(lambda: browser == ["https://github.com/owner/project/pull/24"])
+
+
+async def test_review_line_requires_exact_head_and_safe_numbers(monkeypatch):
+    from hashlib import sha256
+
+    from lazysnake.git import runner
+    from lazysnake.git.hosting import github_reviews
+
+    sha = "a" * 40
+    path = "sub/hello world.py"
+    result = b"43\n"
+
+    async def lookup(*args):
+        assert args[4] == "repos/owner/project/pulls?state=open&head=owner%3Afix%2F%23x"
+        assert f'.head.sha == "{sha}"' in args[6]
+        return result
+
+    monkeypatch.setattr(runner, "run_helper", lookup)
+    target = LinkTarget("fix/#x", sha, path, 7)
+    remote = Remote("up", (("url", GITHUB),))
+    links = await github_reviews(remote, target)
+    assert (
+        links[0].url
+        == f"https://github.com/owner/project/pull/43/changes/BASE..{sha}#diff-{sha256(path.encode()).hexdigest()}R7"
+    )
+    result = b"17/../../evil\n"
+    with pytest.raises(ValueError):
+        await github_reviews(remote, target)
+
+
+async def test_create_draft_uses_tracking_branch(repo, eventually, browser):
+    repo.git("remote", "add", "origin", GITHUB)
+    repo.git("update-ref", "refs/remotes/origin/topic", "HEAD")
+    repo.git("branch", "--set-upstream-to=origin/topic")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.snapshot.upstream)
+        await pilot.press("2", "alt+o", "c")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        assert not browser
+        await pilot.press("y")
+        await eventually(
+            lambda: browser == ["https://github.com/owner/project/compare/topic?quick_pull=1"]
+        )

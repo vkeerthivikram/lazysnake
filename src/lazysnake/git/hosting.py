@@ -93,3 +93,39 @@ class LinkTarget:
                 links.append(ProviderLink("create", label, f"{form}?{urlencode(fields)}"))
         links.append(ProviderLink("project", "Repository", base))
         return links
+
+
+async def github_reviews(remote: Remote, target: LinkTarget) -> list[ProviderLink]:
+    """Ask gh for PR numbers only. Never navigate to a URL returned by a helper."""
+    from hashlib import sha256
+
+    from lazysnake.git.runner import run_helper
+
+    base = provider_base(remote.url)
+    if not base or not base.startswith("https://github.com/") or not target.links(remote):
+        return []
+    sha = target.sha
+    if not sha or not re.fullmatch(r"[0-9a-f]{40}", sha):
+        return []
+    repo = base.removeprefix("https://github.com/")
+    endpoint = f"repos/{repo}/commits/{sha}/pulls"
+    query = ".[].number"
+    if target.line and target.path:
+        if not valid_branch(target.branch) or not _safe_path(target.path):
+            return []
+        head = repo.split("/")[0] + ":" + target.branch
+        endpoint = f"repos/{repo}/pulls?" + urlencode({"state": "open", "head": head})
+        query = f'.[] | select(.head.sha == "{sha}") | .number'
+    output = await run_helper("gh", "api", "--hostname", "github.com", endpoint, "--jq", query)
+    links = []
+    for number in dict.fromkeys(output.decode("ascii").splitlines()):
+        if not re.fullmatch("[1-9][0-9]{0,11}", number):
+            raise ValueError("Unexpected PR number")
+        url = f"{base}/pull/{number}"
+        label = f"Pull request #{number}"
+        if target.line and target.path:
+            digest = sha256(target.path.encode()).hexdigest()
+            url += f"/changes/BASE..{sha}#diff-{digest}R{target.line}"
+            label += f" · line {target.line}"
+        links.append(ProviderLink("resolved", label, url))
+    return links
