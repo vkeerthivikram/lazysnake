@@ -211,8 +211,12 @@ version that supports `git stash push --staged`.
 Press `Alt+O` on a branch and `c` to review the new request URL. Use `s`,
 `b` and `t` to edit source, base and title. Submit in the browser.
 On a commit, `Alt+O` then `g` offers a GitHub CLI lookup by SHA.
-On a committed diff line it looks for an open PR whose branch tip matches HEAD
-and builds a line link. New local lines cannot be linked. Lookup requires
+In a single commit's file list, press `l` and select a line, then `Alt+O`
+and `g` to look for open GitHub PRs containing that commit. Deleted lines
+link to the old side, added lines and context to the new side. Added and
+deleted files are read-only in this picker. Merge commits and arbitrary
+comparisons are excluded. On a working diff line already in HEAD, the
+lookup checks for an open PR whose branch tip matches HEAD. New local lines cannot be linked. Lookup requires
 `gh` with access to the project. Confirm the lookup and browser launch separately.
 
 ### Stacked branches

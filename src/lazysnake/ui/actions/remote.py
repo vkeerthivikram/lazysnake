@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from typing import Any
 
     from lazysnake.config import Config
+    from lazysnake.git.diff import PatchLine
     from lazysnake.git.models import RepoSnapshot
     from lazysnake.git.runner import Git
     from lazysnake.git.stack import StackPlan
@@ -253,7 +254,14 @@ class RemoteActions:
         self.request_host_links()
 
     @work(exclusive=True, group="host-links")
-    async def request_host_links(self, *, sha: str | None = None, path: str | None = None) -> None:
+    async def request_host_links(
+        self,
+        *,
+        sha: str | None = None,
+        path: str | None = None,
+        commit_line: PatchLine | None = None,
+        base: str | None = None,
+    ) -> None:
         from lazysnake.git.hosting import LinkTarget
         from lazysnake.ui.host_links import HostLinksScreen
 
@@ -262,7 +270,30 @@ class RemoteActions:
         tracking = self.snapshot.upstream or ""
         preferred = ""
         line = None
-        if sha is None:
+        review_commit = None
+        if commit_line is not None and sha and path:
+            # Other comparisons may show arbitrary ranges or reversed
+            # revisions. Never label their coordinates as a commit's own.
+            try:
+                parents, truncated = await self.git.run(
+                    "rev-list", "--parents", "-n", "1", sha, "--", max_output_bytes=256
+                )
+            except GitError as err:
+                self.notify(str(err), severity="warning")
+                return
+            if self.screen is not screen:
+                return
+            if truncated or parents.split() != ([sha, base] if base else [sha]):
+                self.notify("Select a single commit diff to link a line.", severity="warning")
+                return
+            review_commit = sha
+            line = commit_line.new_no
+            if line is None:
+                sha, line = base, commit_line.old_no
+            if not sha or not line:
+                return
+            branch = ""
+        elif sha is None:
             sha = self.snapshot.oid
             if self.main_source == "branches" and (row := self.branches_panel.selected_item):
                 selected = row.branch
@@ -284,7 +315,7 @@ class RemoteActions:
         if not source:
             name = ""
             source = "" if branch in {"(detached)", "(initial)"} else branch
-        target = LinkTarget(source, sha, path, line)
+        target = LinkTarget("" if review_commit else source, sha, path, line, review_commit)
         try:
             remotes = await read_remotes(self.git)
         except GitError as err:

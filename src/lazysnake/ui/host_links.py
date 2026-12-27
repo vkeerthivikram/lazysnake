@@ -146,7 +146,9 @@ class HostLinksScreen(ModalScreen[None]):
             return
         target = self.target
         description = f"commit {target.sha}"
-        if target.line:
+        if target.review_commit:
+            description = f"commit {target.review_commit} (line {target.line})"
+        elif target.line:
             description = f"branch {target.branch} at {target.sha} (line {target.line})"
 
         def confirm(ok: bool | None) -> None:
@@ -178,7 +180,9 @@ class HostLinksScreen(ModalScreen[None]):
             return
         if not links:
             self.notify(
-                "No matching PR. Line links require a published branch at this exact commit.",
+                "No open PR found for this commit."
+                if target.review_commit
+                else "No matching PR. Line links require a published branch at this exact commit.",
                 severity="warning",
             )
             return

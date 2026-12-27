@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   through desktop associations and edit either side of a hunk externally.
 - Search history, select ranges, inspect commit messages on hover, switch graph
   order and hide whitespace in read-only previews.
-- Review GitHub pull request lookups by commit and links to published lines.
+- Review GitHub pull request lookups by commit and links to published lines,
+  including both sides of historical changes.
 - Restore a branch tip across sessions from its reflog. Full session checkpoints
   check for later edits, including changes hidden by clean filters, ignored
   path collisions and changed index flags.

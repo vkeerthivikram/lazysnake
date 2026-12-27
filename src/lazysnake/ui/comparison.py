@@ -404,8 +404,8 @@ class ComparisonScreen(PatchScreen):
         if not comparison or not row:
             return
         try:
-            if row.status != "M":
-                raise ValueError("Choose a modified regular file for partial patches.")
+            if row.status not in ("M", "A", "D"):
+                raise ValueError("Choose a regular file without a rename for line review.")
             patch = await comparison.selected_patch(self.git, (row,))
             if len(patch.text) > 512 * 1024:
                 raise ValueError("Choose a smaller patch.")

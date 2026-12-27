@@ -259,7 +259,12 @@ inspector copies hashes, metadata and complete patches including binary changes.
 `Alt+D` reviews the configured difftool.
 `Alt+O` links a commit. In provider links, g requests confirmation before using
 GitHub CLI to find PRs associated with the selected SHA. Choose a result and
-confirm the browser URL. No automatic lookup runs during navigation.
+confirm the browser URL. In a single commit's file list press l and
+Alt+O on a line. The lookup uses the selected commit even if HEAD has moved.
+Deleted lines link to the left side, additions and context to the right.
+The file permalink for a deletion uses the parent. Added and deleted files
+support read-only line review. Arbitrary comparisons and merges do not
+provide a single-commit PR link. No automatic lookup runs during navigation.
 `Alt+C` folds a commit into its parent and keeps the child message. `Alt+B`
 marks the base for the next branch rebase. `Alt+E` opens a reviewed editor and
 returns the message for approval before rewriting history. `Alt+A` sets or resets

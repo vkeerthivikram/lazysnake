@@ -70,6 +70,7 @@ class PatchLines(ModalScreen[None]):
     """
     BINDINGS: ClassVar[list[BindingType]] = [
         ("escape", "dismiss", "Back"),
+        ("alt+o", "host_links", "Open line on host"),
         ("space", "pick_line", "Line"),
         ("h", "hunk", "Hunk"),
         ("a", "all", "All"),
@@ -91,7 +92,12 @@ class PatchLines(ModalScreen[None]):
         with Vertical() as box:
             box.border_title = Text(self.fd.path)
             yield self.table
-            yield Label("Space line · h hunk · a all · y copy patch · s save · Esc cancel")
+            if self.fd.is_new or self.fd.is_deleted:
+                yield Label("Read only · Alt+O line links · Esc back")
+            else:
+                yield Label(
+                    "Space line · h hunk · a all · y copy patch · s save · Alt+O links · Esc cancel"
+                )
 
     def on_mount(self) -> None:
         self.table.add_columns("Pick", "Old", "New", "Change")
@@ -121,7 +127,30 @@ class PatchLines(ModalScreen[None]):
             row=max(0, min(self.table.row_count - 1, self.table.cursor_row + step))
         )
 
+    def action_host_links(self) -> None:
+        index = self.table.cursor_row
+        for hunk in self.fd.hunks:
+            if index == 0:
+                self.notify("Choose a line in the hunk.", severity="warning")
+                return
+            if index <= len(hunk.lines):
+                line = hunk.lines[index - 1]
+                if line.kind is LineKind.META:
+                    self.notify("Choose a file line.", severity="warning")
+                    return
+                self.app.request_host_links(
+                    sha=self.comparison.target,
+                    path=self.fd.path,
+                    base=self.comparison.base,
+                    commit_line=line,
+                )
+                return
+            index -= 1 + len(hunk.lines)
+
     def _toggle(self, keys: set[tuple[int, int]]) -> None:
+        if self.fd.is_new or self.fd.is_deleted:
+            self.notify("Use whole-file actions for added or deleted files.", severity="warning")
+            return
         if keys <= self.selected:
             self.selected -= keys
         else:
@@ -148,6 +177,8 @@ class PatchLines(ModalScreen[None]):
         self._toggle(set(self.changes.values()))
 
     def _part(self) -> PatchPart:
+        if self.fd.is_new or self.fd.is_deleted:
+            raise ValueError("Use whole-file actions for added or deleted files.")
         selected: dict[int, set[int]] = {}
         for hi, li in self.selected:
             selected.setdefault(hi, set()).add(li)

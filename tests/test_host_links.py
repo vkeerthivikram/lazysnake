@@ -260,3 +260,102 @@ async def test_create_draft_uses_tracking_branch(repo, eventually, browser):
         await eventually(
             lambda: browser == ["https://github.com/owner/project/compare/topic?quick_pull=1"]
         )
+
+
+@pytest.mark.parametrize("kind", ["add", "delete", "replace-left", "replace-right", "context"])
+async def test_historical_pr_line_uses_selected_commit_and_side(
+    repo, eventually, browser, monkeypatch, kind
+):
+    from hashlib import sha256
+
+    from lazysnake.git import runner
+    from lazysnake.ui.comparison import ComparisonScreen
+    from lazysnake.ui.custom_patch import PatchLines
+
+    calls = []
+
+    async def lookup(*args):
+        calls.append(args)
+        return b"87\n"
+
+    monkeypatch.setattr(runner, "run_helper", lookup)
+    repo.git("remote", "add", "origin", GITHUB)
+    path = "some file.md"
+    if kind != "add":
+        repo.write(path, "same\nold\n")
+        repo.commit_all("base")
+    base = repo.git("rev-parse", "HEAD").strip()
+    if kind == "delete":
+        repo.git("rm", "--", path)
+    else:
+        repo.write(path, "same\nnew\n")
+    repo.commit_all("review")
+    commit = repo.git("rev-parse", "HEAD").strip()
+    repo.git("commit", "--allow-empty", "-m", "another tip")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: len(app.commits) >= 3)
+        await pilot.press("3", "down", "enter")
+        await eventually(lambda: isinstance(app.screen, ComparisonScreen) and app.screen.selected)
+        await pilot.press("l")
+        await eventually(lambda: isinstance(app.screen, PatchLines) and app.screen.table.has_focus)
+        if kind in ("add", "delete"):
+            await pilot.press("space", "s")
+            assert not app.custom_patch.parts
+        if kind == "replace-right":
+            await pilot.press("j")
+        if kind == "context":
+            await pilot.press("k")
+        await pilot.press("alt+o")
+        await eventually(lambda: isinstance(app.screen, HostLinksScreen) and app.screen.selected)
+        screen = app.screen
+        side = "L" if kind in ("delete", "replace-left") else "R"
+        number = 2 if kind.startswith("replace") else 1
+        revision = base if side == "L" else commit
+        root = "https://github.com/owner/project"
+        assert screen.selected.url == f"{root}/blob/{revision}/some%20file.md#L{number}"
+        await pilot.press("g")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        assert commit in app.screen.prompt
+        assert not calls
+        await pilot.press("y")
+        await eventually(lambda: screen.selected and screen.selected.kind == "resolved")
+        assert calls == [
+            (
+                "gh",
+                "api",
+                "--hostname",
+                "github.com",
+                f"repos/owner/project/commits/{commit}/pulls",
+                "--jq",
+                '.[] | select(.state == "open") | .number',
+            )
+        ]
+        digest = sha256(path.encode()).hexdigest()
+        expected = f"{root}/pull/87/changes/{commit}#diff-{digest}{side}{number}"
+        assert screen.selected.url == expected
+        assert not browser
+        await pilot.press("enter", "y")
+        await eventually(lambda: browser == [expected])
+
+
+async def test_pr_line_rejects_coordinates_from_unrelated_range(repo, eventually, browser):
+    from lazysnake.git.diff import LineKind, PatchLine
+
+    repo.git("remote", "add", "origin", GITHUB)
+    base = repo.git("rev-parse", "HEAD").strip()
+    repo.git("commit", "--allow-empty", "-m", "another")
+    repo.write("README.md", "new\n")
+    repo.commit_all("tip")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await eventually(lambda: app.snapshot.oid)
+        current = app.screen
+        await app.request_host_links(
+            sha=app.snapshot.oid,
+            base=base,
+            path="README.md",
+            commit_line=PatchLine(LineKind.ADDITION, "new", new_no=1),
+        ).wait()
+        assert app.screen is current
+        assert not browser

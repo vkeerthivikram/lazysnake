@@ -40,6 +40,9 @@ class LinkTarget:
     sha: str | None
     path: str | None = None
     line: int | None = None
+    # For a single-commit diff the blob may live on its parent (a deletion).
+    # The PR query and the review page must still name the selected commit.
+    review_commit: str | None = None
 
     def links(
         self, remote: Remote, *, target: str = "", title: str = "", number: str = ""
@@ -59,9 +62,10 @@ class LinkTarget:
                         ProviderLink("line", f"Committed line {self.line}", f"{blob}#L{self.line}")
                     )
                 links.append(ProviderLink("file", "File at this revision", blob))
-            links.append(
-                ProviderLink("commit", f"Commit {self.sha[:12]}", f"{root}/commit/{self.sha}")
-            )
+            commit = self.review_commit or self.sha
+            if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit):
+                return []
+            links.append(ProviderLink("commit", f"Commit {commit[:12]}", f"{root}/commit/{commit}"))
         if re.fullmatch(r"[1-9][0-9]{0,11}", number):
             route = "pull" if github else "merge_requests"
             links.append(
@@ -104,13 +108,17 @@ async def github_reviews(remote: Remote, target: LinkTarget) -> list[ProviderLin
     base = provider_base(remote.url)
     if not base or not base.startswith("https://github.com/") or not target.links(remote):
         return []
-    sha = target.sha
+    sha = target.review_commit or target.sha
     if not sha or not re.fullmatch(r"[0-9a-f]{40}", sha):
         return []
     repo = base.removeprefix("https://github.com/")
     endpoint = f"repos/{repo}/commits/{sha}/pulls"
     query = ".[].number"
-    if target.line and target.path:
+    if target.review_commit:
+        if not target.path or not _safe_path(target.path) or not target.line or target.line < 1:
+            return []
+        query = '.[] | select(.state == "open") | .number'
+    elif target.line and target.path:
         if not valid_branch(target.branch) or not _safe_path(target.path):
             return []
         head = repo.split("/")[0] + ":" + target.branch
@@ -125,7 +133,9 @@ async def github_reviews(remote: Remote, target: LinkTarget) -> list[ProviderLin
         label = f"Pull request #{number}"
         if target.line and target.path:
             digest = sha256(target.path.encode()).hexdigest()
-            url += f"/changes/BASE..{sha}#diff-{digest}R{target.line}"
+            revision = target.review_commit or f"BASE..{sha}"
+            side = "L" if target.review_commit and target.sha != sha else "R"
+            url += f"/changes/{revision}#diff-{digest}{side}{target.line}"
             label += f" · line {target.line}"
         links.append(ProviderLink("resolved", label, url))
     return links
