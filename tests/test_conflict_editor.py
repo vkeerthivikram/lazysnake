@@ -196,7 +196,11 @@ async def test_focusing_a_side_scrolls_it_into_view(repo, conflicted, eventually
         await eventually(lambda: body.max_scroll_y > 0)
         await pilot.press("l", "y")
         await eventually(lambda: app.clipboard == "their 1\n")
-        assert body.scroll_y > 0
+        # Copy is synchronous. RichLog scrolls on the next layout pass.
+        await eventually(lambda: body.scroll_y > 0)
+        await eventually(
+            lambda: any("their 1" in row.text for row in app.screen._compositor.render_strips())
+        )
         await pilot.press("h")
         await eventually(lambda: body.scroll_y == 0)
 

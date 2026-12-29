@@ -417,25 +417,33 @@ async def test_poll_gated_under_any_modal(repo) -> None:
         assert calls == [False]
 
 
-async def test_custom_key_ignored_under_modal(repo) -> None:
-    config = Config(custom_commands=(CustomCommand(key="!", command="touch custom-ran.txt"),))
+async def test_custom_key_ignored_under_modal(repo, eventually, monkeypatch) -> None:
+    marker = repo.root / "custom-ran.txt"
+    custom = CustomCommand(key="!", command="echo ran>custom-ran.txt")
+    config = Config(custom_commands=(custom,))
     app = LazysnakeApp(Git(repo.root), config=config)
+    requests = []
+    request = app.request_custom
+
+    def record(command):
+        requests.append(command)
+        request(command)
+
+    monkeypatch.setattr(app, "request_custom", record)
     async with app.run_test() as pilot:
         await app.refresh_state().wait()
-        await pilot.pause()
-        app.push_screen(ConfirmScreen("hold"))
-        await pilot.pause()
+        modal = ConfirmScreen("hold")
+        await app.push_screen(modal)
         await pilot.press("!")
-        for _ in range(3):
-            await pilot.pause()
-        assert not (repo.root / "custom-ran.txt").exists()
+        assert app.screen is modal
+        assert not requests
+        assert not marker.exists()
 
-        app.pop_screen()
-        await pilot.pause()
+        await app.pop_screen()
         await pilot.press("!")
-        for _ in range(3):
-            await pilot.pause()
-        assert (repo.root / "custom-ran.txt").exists()
+        await eventually(lambda: marker.exists() and not app.workers)
+        assert requests == [custom]
+        assert marker.read_text().strip() == "ran"
 
 
 # ---------------------------------------------------------------- items 6 + 9
