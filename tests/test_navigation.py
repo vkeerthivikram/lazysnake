@@ -476,3 +476,124 @@ async def test_waiting_preview_follows_every_move_and_yields_to_refresh(repo, ev
             )
         )
         assert not repo.git("diff", "--cached")
+
+
+async def test_recycled_page_keeps_cursor_visible_after_burst_and_mouse(repo, eventually):
+    from textual.events import Key
+
+    paths = [f"file-{i:03}" for i in range(PAGE_SIZE + 7)]
+    for path in paths:
+        repo.write(path, f"preview {path}\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test(size=(125, 42)) as pilot:
+        panel = app.files_panel
+        await eventually(lambda: panel.selected_item and not app.workers)
+        mounted = set(panel.children)
+
+        async def visible(path):
+            await eventually(
+                lambda: (
+                    app.main_view.file_key == (path, False, False)
+                    and panel.selected_key() == (path, False)
+                    and not app.workers
+                )
+            )
+            await app.wait_for_refresh()
+            await eventually(
+                lambda: panel.content_region.contains_region(panel.selected_item.region)
+            )
+            assert [item for item in panel.children if item.has_class("-highlight")] == [
+                panel.selected_item
+            ]
+            assert path in app.screen._compositor.render_strips()[panel.selected_item.region.y].text
+
+        for _ in paths[1:]:
+            app.post_message(Key("j", "j"))
+        await visible(paths[-1])
+        assert set(panel.children) == mounted
+        assert sum(child.display for child in panel.children) == 8
+        await pilot.resize_terminal(80, 24)
+        await visible(paths[-1])
+        await pilot.press("up")
+        await visible(paths[-2])
+        await pilot.click(panel.children[7])
+        await visible(paths[-1])
+        for _ in paths[1:]:
+            app.post_message(Key("k", "k"))
+        await visible(paths[0])
+        assert set(panel.children) == mounted
+        assert all(child.display for child in panel.children)
+        assert panel.has_focus
+        assert not repo.git("diff", "--cached")
+
+
+async def test_recycled_pages_respect_headings_range_and_immediate_commands(repo, eventually):
+    from textual.events import Key
+
+    paths = [f"file-{i:03}" for i in range(12)]
+    for path in paths:
+        repo.write(path, "base\n")
+    repo.commit_all("multiple groups")
+    for path in paths:
+        repo.write(path, f"changed {path}\n")
+    repo.git("add", "--", *paths[:5])
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    panel = app.files_panel
+    panel.page_size = 4
+    async with app.run_test(size=(80, 24)) as pilot:
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        assert panel.selected_key() == (paths[0], True)
+        panel.action_mark_range()
+        for _ in range(5):
+            panel.action_cursor_down()
+        assert panel.selected_key() == (paths[5], False)
+        assert panel.marked == {(path, True) for path in paths[:5]}
+        assert panel.children[2].disabled
+        assert panel.children[2].render().plain == "Unstaged changes"
+        panel.action_cursor_up()
+        assert panel.selected_key() == (paths[4], True)
+        panel.action_clear_marks()
+        await eventually(
+            lambda: app.diff_view.current_fd and app.diff_view.current_fd.path == paths[4]
+        )
+        for key in "jjjjj":
+            app.post_message(Key(key, key))
+        app.post_message(Key("enter", "\r"))
+        await eventually(
+            lambda: (
+                app.diff_view.has_focus
+                and app.diff_view.current_fd
+                and app.diff_view.current_fd.path == paths[9]
+            )
+        )
+        await pilot.press("escape")
+        for key in "jjk":
+            app.post_message(Key(key, key))
+        app.post_message(Key("space", " "))
+        await eventually(lambda: len(app.snapshot.staged_files) == 6 and not app.workers)
+        assert repo.git("diff", "--cached", "--name-only").splitlines() == [*paths[:5], paths[10]]
+        repo.write(paths[10], "unreviewed later save\n")
+        await app.undo().wait()
+        assert repo.git("diff", "--cached", "--name-only").splitlines() == paths[:5]
+        assert (repo.root / paths[10]).read_text() == "unreviewed later save\n"
+
+
+async def test_reused_row_never_retargets_exclude_confirmation(repo, eventually):
+    from lazysnake.ui.modals import ConfirmScreen
+
+    paths = [f"file-{i}" for i in range(6)]
+    for path in paths:
+        repo.write(path, "new\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    panel = app.files_panel
+    panel.page_size = 4
+    async with app.run_test() as pilot:
+        await eventually(lambda: panel.selected_key() == (paths[0], False) and not app.workers)
+        original = panel.selected_item
+        await pilot.press("I", "e")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        assert panel.select_file(paths[3], staged=False)
+        assert panel.selected_item is original
+        await pilot.press("y")
+        await eventually(lambda: len(app.snapshot.files) == 5 and not app.workers)
+        assert repo.git("ls-files", "-o", "--exclude-standard").splitlines() == paths[1:]

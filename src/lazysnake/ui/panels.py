@@ -65,6 +65,9 @@ class _TextItem(ListItem):
 
     def __init__(self, text: Text) -> None:
         super().__init__()
+        self._set_text(text)
+
+    def _set_text(self, text: Text) -> None:
         # Auto width is capped at the viewport by ListView. Measure the
         # longest physical line so the whole label is reachable with H/L.
         text.expand_tabs()
@@ -108,8 +111,7 @@ class FileItem(_TextItem):
         if self.entry == entry and self.staged_view == staged:
             return
         self.entry, self.staged_view = entry, staged
-        self._text = self._label(False)
-        self._text.expand_tabs()
+        self._set_text(self._label(False))
         self.refresh()
 
     @property
@@ -180,6 +182,7 @@ class FilesPanel(PagedList[FileRow]):
         self._collapsed: set[FolderKey] = set()
         self._filter_text: str | None = None
         self._filtered_collapsed: set[FolderKey] = set()
+        self._flat_rows: list[FileRow | str] | None = None
         self._title = "1 Files"
         self.border_title = "1 Files"
 
@@ -218,6 +221,62 @@ class FilesPanel(PagedList[FileRow]):
         if isinstance(row, Directory):
             return row.key
         return row[0].path, row[1]
+
+    def _load_page(self, target: int | None) -> None:
+        """Recycle one page of flat rows only while the same model is installed.
+
+        Group headings stay disabled ListItems. Keep spare slots hidden on a
+        short final page so going back doesn't mount the whole list again.
+        Changed status, filtering and tree rebuilds use a fresh keyed page.
+        """
+        if (
+            target is None
+            or self._flat_rows is not self.rows
+            or self.tree_mode
+            or len(self.children) != self.page_size
+        ):
+            super()._load_page(target)
+            full = len(self.rows) - self.page_start >= self.page_size
+            self._flat_rows = self.rows if full and not self.tree_mode else None
+        else:
+            self.index = None
+            self.page_start = target // self.page_size * self.page_size
+            self._reuse_page(self.rows[self.page_start : self.page_start + self.page_size])
+            self._page_subtitle()
+            self.index = target - self.page_start
+        self.call_after_refresh(self._reveal_cursor)
+
+    def _reuse_page(self, page: list[FileRow | str]) -> None:
+        headings = [child for child in self.children if isinstance(child, PageHeading)]
+        for heading in headings:
+            self.move_child(heading, after=-1)
+        for i, row in enumerate(page):
+            child = self.children[i]
+            if isinstance(row, str):
+                if headings:
+                    title = headings.pop()
+                    self.move_child(title, before=i)
+                    title.set_title(row)
+                    title.display = True
+                else:
+                    self.mount(PageHeading(row), before=i)
+            elif isinstance(child, FileItem):
+                assert isinstance(row, tuple)
+                child.update_status(*row)
+                child.set_class(child.key in self.marked, "marked")
+                child.display = True
+            else:
+                self.mount(self.render_item(row), before=i)
+        for child in self.children[len(page) :]:
+            child.display = False
+        if extra := self.children[self.page_size :]:
+            self.remove_children(extra)
+
+    def validate_index(self, index: int | None) -> int | None:
+        index = super().validate_index(index)
+        if index is not None and not self.children[index].display:
+            return self.index
+        return index
 
     def select_file(self, path: str, *, staged: bool, reveal: bool = True) -> bool:
         # An explicit jump (for example from grep) may cross a folded folder.
@@ -447,34 +506,51 @@ class FilesPanel(PagedList[FileRow]):
         self._extend_range()
 
     _moving = False
-    _paint_from: int | None = None
+    _paint_pending = False
+    _painted_item: ListItem | None = None
 
     def _select_from_key(self, position: int) -> None:
         # Only keyboard moves dispatch navigation separately. Mouse and
         # programmatic changes still need ListView's Highlighted message.
-        self._moving = self.page_start <= position < self.page_start + self.page_size
+        self._moving = True
         try:
             self.select_position(position)
         finally:
             self._moving = False
 
     def _paint_cursor(self) -> None:
-        old, self._paint_from = self._paint_from, None
-        if old is not None and self.is_attached:
-            with self.prevent(ListView.Highlighted):
-                super().watch_index(old, self.index)
+        self._paint_pending = False
+        selected = self.highlighted_child
+        if self._painted_item is not None and self._painted_item is not selected:
+            self._painted_item.highlighted = False
+        self._painted_item = selected
+        if selected is not None and not selected.disabled:
+            selected.highlighted = True
+            self._reveal_cursor()
+
+    def _reveal_cursor(self) -> None:
+        # A deferred scroll to the first row visited on a new page can
+        # otherwise push the final selection offscreen after a burst.
+        if self.is_attached and (item := self.highlighted_child) is not None:
+            self.scroll_to_widget(item, animate=False, immediate=True)
+
+    def on_resize(self) -> None:
+        # Compact mode can shrink the list around a stationary selection.
+        # Keep horizontal panning on long file names intact.
+        if self.has_focus and (item := self.highlighted_child) is not None:
+            self.scroll_to_region(item.virtual_region, x_axis=False, animate=False, immediate=True)
 
     def watch_index(self, old_index: int | None, new_index: int | None) -> None:
         # ListView measures and scrolls to each highlighted widget. Keep
         # index, marks and commands synchronous but paint a burst once.
-        if self._moving and old_index is not None and new_index is not None:
-            if self._paint_from is None:
-                self._paint_from = old_index
+        if self._moving:
+            if not self._paint_pending:
+                self._paint_pending = True
                 self.call_later(self._paint_cursor)
         else:
-            if self._paint_from is not None:
-                old_index, self._paint_from = self._paint_from, None
-            super().watch_index(old_index, new_index)
+            self._paint_cursor()
+            item = self.highlighted_child
+            self.post_message(ListView.Highlighted(self, None if item and item.disabled else item))
         if self._range_start is not None and new_index is not None:
             self._extend_range()
 
@@ -609,18 +685,20 @@ class FilesPanel(PagedList[FileRow]):
 
         if not (item := self.selected_item):
             return
-        if not item.entry.untracked:
+        # The row may be reused on another page before either modal returns.
+        entry = item.entry
+        if not entry.untracked:
             self.app.notify("Choose an untracked file.", severity="warning")
             return
 
         def choose(choice: MenuChoice | None) -> None:
             if choice and choice.key == "i":
-                self.app.ignore_file(item.entry)
+                self.app.ignore_file(entry)
             elif choice:
                 self.app.confirm(
-                    f"Exclude {item.entry.path!r} in Git's info/exclude?\n"
+                    f"Exclude {entry.path!r} in Git's info/exclude?\n"
                     "This affects all linked worktrees and is outside session undo.",
-                    lambda: self.app.exclude_file(item.entry),
+                    lambda: self.app.exclude_file(entry),
                 )
 
         self.app.push_screen(
