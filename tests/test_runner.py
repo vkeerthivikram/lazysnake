@@ -526,7 +526,8 @@ async def test_run_streaming_timeout_kills_ssh_helper_descendant(repo, tmp_path:
     while time.monotonic() < deadline:
         try:
             stat = Path(f"/proc/{pid}/stat").read_text()
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
+            # Reaping before open gives ENOENT, between open and read ESRCH.
             break
         if stat.rsplit(")", 1)[1].strip().split()[0] == "Z":
             break
