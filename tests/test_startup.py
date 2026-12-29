@@ -172,14 +172,30 @@ def test_first_import_skips_optional_screens(tmp_path):
             "-c",
             """
 import sys
+from pathlib import Path
+from lazysnake.config import Config
+from lazysnake.git.runner import Git
 from lazysnake.ui.app import LazysnakeApp
 
-screens = {"modals", "diff_tools", "patch_editor", "history", "comparison", "conflicts"}
+app = LazysnakeApp(Git(Path.cwd()), config=Config())
+screens = {"modals", "diff_tools", "patch_editor", "history", "comparison", "conflicts",
+           "custom_patch"}
 loaded = {name for name in screens if f"lazysnake.ui.{name}" in sys.modules}
 assert not loaded, loaded
-tools = {"bisect", "flow", "conflicts", "difftool", "grep"}
+tools = {"bisect", "flow", "conflicts", "difftool", "grep",
+         "comparison", "selection", "history_actions"}
 loaded = {name for name in tools if f"lazysnake.git.{name}" in sys.modules}
 assert not loaded, loaded
+assert "lazysnake.rebase" not in sys.modules
+
+patch = app.custom_patch
+assert not patch.parts and app.custom_patch is patch
+from lazysnake.ui.custom_patch import CustomPatch
+other = LazysnakeApp(Git(Path.cwd()), config=Config())
+replacement = CustomPatch()
+other.custom_patch = replacement
+assert other.custom_patch is replacement
+assert app.custom_patch is patch
 """,
         ],
         cwd=tmp_path,

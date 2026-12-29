@@ -186,9 +186,6 @@ class LazysnakeApp(
         self.files_filter: str | None = None
         self.commits_filter: str | None = None
         self.submodules: list[str] = []
-        from lazysnake.ui.custom_patch import CustomPatch
-
-        self.custom_patch = CustomPatch()
         self.patch_anchor = None
         self.patch_range: list[Commit] = []
         self._undo_stack: list[Snapshot | IndexChange | StashRename | UpstreamUpdate] = []

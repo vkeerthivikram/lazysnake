@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from lazysnake.git.history_actions import _protect_untracked
 from lazysnake.git.log import FORMAT, Commit, parse_log
 from lazysnake.git.models import RepoSnapshot
 from lazysnake.git.runner import Git, GitError
-from lazysnake.git.selection import verify_destination
 
 
 @dataclass(frozen=True)
@@ -147,6 +145,9 @@ async def branch_commits(git: Git, snapshot: RepoSnapshot, limit: int) -> list[C
 
 
 async def check_picks(git: Git, snapshot: RepoSnapshot, ids: tuple[str, ...]) -> None:
+    from lazysnake.git.history_actions import _protect_untracked
+    from lazysnake.git.selection import verify_destination
+
     # Do not pick half the list before finding a missing commit or a merge
     # that needs a mainline parent. --stdin also avoids platform argv limits.
     records, truncated = await git.run(

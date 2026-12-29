@@ -15,19 +15,10 @@ from typing import TYPE_CHECKING
 from textual import work
 
 from lazysnake.git.commit_tools import CommitDetails, LogOptions, branch_commits, check_picks
-from lazysnake.git.history_actions import HistoryAction
 from lazysnake.git.log import Commit
 from lazysnake.git.runner import GitError
 from lazysnake.git.sequencer import SequencerStep, active_sequencer, current_step, empty_pick
 from lazysnake.git.upstream import UpstreamUpdate
-from lazysnake.rebase import (
-    FOLD_OPS,
-    checked_rebase_tip,
-    commit_message,
-    load_todo,
-    rebase_base,
-    rebase_with_ops,
-)
 
 MAX_PATCH_BYTES = 8 * 1024 * 1024
 
@@ -37,6 +28,7 @@ if TYPE_CHECKING:
     from typing import Any
 
     from lazysnake.config import Config
+    from lazysnake.git.history_actions import HistoryAction
     from lazysnake.git.log import GraphCommit
     from lazysnake.git.models import RepoSnapshot
     from lazysnake.git.move_commits import MoveCommits
@@ -253,6 +245,8 @@ class CommitsActions:
 
     @work(exclusive=True, group="action")
     async def _do_rebase_op(self, commit: Commit, op: str) -> None:
+        from lazysnake.rebase import FOLD_OPS, rebase_base
+
         # rebase_with_ops drives git itself (not run_git), so this worker
         # keeps its explicit error/refresh tail instead of mutate().
         try:
@@ -281,6 +275,8 @@ class CommitsActions:
         order: list[str] | None = None,
         reviewed: RepoSnapshot | None = None,
     ) -> None:
+        from lazysnake.rebase import rebase_with_ops
+
         # The sequence editor invokes git outside run_git. Hold the same
         # lock from capture until the rebase subprocess has been reaped.
         checkpoint = None
@@ -417,6 +413,7 @@ class CommitsActions:
         import shlex
 
         from lazysnake.git.commit_review import editor_command
+        from lazysnake.rebase import checked_rebase_tip, commit_message, rebase_base
         from lazysnake.ui.commit_flow import edit_message
         from lazysnake.ui.modals import CommitScreen
 
@@ -459,6 +456,8 @@ class CommitsActions:
         message: str,
         reviewed: RepoSnapshot | None = None,
     ) -> None:
+        from lazysnake.rebase import rebase_base
+
         message = message.strip()
         if not message:
             return
@@ -613,6 +612,8 @@ class CommitsActions:
         effect: str,
         tracking: UpstreamUpdate | None = None,
     ) -> None:
+        from lazysnake.git.history_actions import HistoryAction
+
         try:
             async with self._git_lock:
                 plan = await HistoryAction.review(self.git, snapshot, commit, mode)
@@ -644,6 +645,8 @@ class CommitsActions:
 
     @work(exclusive=True, group="action")
     async def _apply_history(self, plan: HistoryAction) -> None:
+        from lazysnake.rebase import rebase_with_ops
+
         async def verify() -> None:
             await plan.check(self.git)
 
@@ -713,6 +716,8 @@ class CommitsActions:
 
     @work(exclusive=True, group="action")
     async def move_commit(self, commit: Commit, direction: str) -> None:
+        from lazysnake.rebase import rebase_base
+
         if direction not in ("move-up", "move-down"):
             raise ValueError(f"unknown move direction: {direction}")
         try:
@@ -792,6 +797,7 @@ class CommitsActions:
         self.run_worker(self._todo_editor_flow(commit), exclusive=True, group="action")
 
     async def _todo_editor_flow(self, commit: Commit) -> None:
+        from lazysnake.rebase import load_todo, rebase_base
         from lazysnake.ui.modals import RebaseTodoScreen
 
         try:

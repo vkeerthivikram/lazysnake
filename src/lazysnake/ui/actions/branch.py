@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 from textual import work
 
 from lazysnake.git.branch import Branch, check_branch, named_branch, ref_commits
-from lazysnake.git.history_actions import HistoryAction
 from lazysnake.git.remote import Remote, read_remotes
 from lazysnake.git.runner import GitError
 from lazysnake.git.upstream import UpstreamUpdate
@@ -25,6 +24,7 @@ if TYPE_CHECKING:
     from typing import Any
 
     from lazysnake.config import Config
+    from lazysnake.git.history_actions import HistoryAction
     from lazysnake.git.log import Commit
     from lazysnake.git.models import RepoSnapshot
     from lazysnake.git.runner import Git
@@ -92,6 +92,8 @@ class BranchActions(FlowActions):
 
     @work(exclusive=True, group="action")
     async def request_force_checkout(self, branch: Branch) -> None:
+        from lazysnake.git.history_actions import HistoryAction
+
         if branch.is_remote or branch.in_worktree or branch.is_head:
             self.notify("Select another available local branch.", severity="warning")
             return
@@ -403,6 +405,8 @@ class BranchActions(FlowActions):
 
     @work(exclusive=True, group="action")
     async def review_upstream(self, branch: Branch, *, advance: bool) -> None:
+        from lazysnake.git.history_actions import HistoryAction
+
         snapshot = self.snapshot
         history = None
         try:

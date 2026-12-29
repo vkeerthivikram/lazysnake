@@ -69,6 +69,16 @@ def test_launch_from_a_nested_directory_with_spaces(repo, monkeypatch):
     assert [path.resolve() for path in launched] == [repo.root.resolve()] * 3
 
 
+def test_explicit_empty_arguments_use_current_directory(repo, monkeypatch):
+    monkeypatch.chdir(repo.root)
+    monkeypatch.setattr(sys, "argv", ["lazysnake", "--version"])
+    launched = []
+    monkeypatch.setattr(LazysnakeApp, "run", lambda app: launched.append(app.git.repo_root))
+    monkeypatch.setattr("lazysnake.recent.record_recent", lambda path: [])
+    assert main([]) == 0
+    assert [path.resolve() for path in launched] == [repo.root.resolve()]
+
+
 def test_unwritable_recent_store_does_not_block_launch(tmp_path):
     path = tmp_path / "file"
     path.write_text("do not replace\n", newline="\n")

@@ -2,19 +2,12 @@
 
 from __future__ import annotations
 
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 from textual import work
 
-from lazysnake.git.comparison import (
-    Change,
-    Comparison,
-    SelectedPatch,
-    historical_patch,
-    require_clean_path,
-)
 from lazysnake.git.runner import GitError
-from lazysnake.git.selection import check_worktree_patch, split_tip, verify_destination
 
 if TYPE_CHECKING:
     import asyncio
@@ -23,6 +16,7 @@ if TYPE_CHECKING:
 
     from lazysnake.config import Config
     from lazysnake.git.branch import Branch
+    from lazysnake.git.comparison import Change, Comparison, SelectedPatch
     from lazysnake.git.difftool import DiffTool
     from lazysnake.git.log import Commit
     from lazysnake.git.models import RepoSnapshot
@@ -34,7 +28,6 @@ if TYPE_CHECKING:
 
 class HistoryActions:
     if TYPE_CHECKING:
-        custom_patch: CustomPatch
         git: Git
         snapshot: RepoSnapshot
         config: Config
@@ -51,6 +44,13 @@ class HistoryActions:
         stash_panel: StashPanel
         rename_similarity: int
         refresh_state: Callable[..., Any]
+
+    @cached_property
+    def custom_patch(self) -> CustomPatch:
+        """Load the patch picker and its table only when a patch is first used."""
+        from lazysnake.ui.custom_patch import CustomPatch
+
+        return CustomPatch()
 
     def request_author(self, commit: Commit) -> None:
         from lazysnake.ui.actions.application import ApplicationMenu, MenuChoice
@@ -282,6 +282,9 @@ class HistoryActions:
     async def restore_historical_file(
         self, revision: str, path: str, destination: RepoSnapshot, *, staged: bool = False
     ) -> None:
+        from lazysnake.git.comparison import historical_patch, require_clean_path
+        from lazysnake.git.selection import check_worktree_patch, verify_destination
+
         if not destination.oid:
             self.notify("Create a commit before restoring a historical file.", severity="warning")
             return
@@ -311,6 +314,8 @@ class HistoryActions:
     async def apply_selected_files(
         self, comparison: Comparison, chosen: tuple[Change, ...], destination: RepoSnapshot
     ) -> None:
+        from lazysnake.git.selection import check_worktree_patch, verify_destination
+
         try:
             patch = await comparison.selected_patch(self.git, chosen)
         except GitError as err:
@@ -339,6 +344,8 @@ class HistoryActions:
         destination: RepoSnapshot,
         message: str,
     ) -> None:
+        from lazysnake.git.selection import split_tip, verify_destination
+
         if destination.oid != comparison.target or destination.branch in ("", "(detached)"):
             self.notify("Select the tip of a local branch to split.", severity="warning")
             return
@@ -397,6 +404,9 @@ class HistoryActions:
     async def apply_custom_patch(
         self, patch: SelectedPatch, destination: RepoSnapshot, reverse: bool
     ) -> None:
+        from lazysnake.git.comparison import SelectedPatch, require_clean_path
+        from lazysnake.git.selection import check_worktree_patch, verify_destination
+
         async def prepare() -> None:
             await verify_destination(self.git, destination, clean=False)
             for path in patch.paths:

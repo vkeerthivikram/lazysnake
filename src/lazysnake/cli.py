@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import os
 import shutil
 import sys
@@ -11,7 +10,12 @@ from pathlib import Path
 from lazysnake import __version__
 
 
-def main(argv: list[str] | None = None) -> int:
+def _repository_path(argv: list[str]) -> Path:
+    if not argv:
+        return Path.cwd()
+
+    import argparse
+
     parser = argparse.ArgumentParser(
         prog="lazysnake",
         description="A lazygit-style TUI for git, in Python.",
@@ -21,7 +25,11 @@ def main(argv: list[str] | None = None) -> int:
     target.add_argument("-C", "--path", dest="directory", type=Path, help="run in this repository")
     parser.add_argument("--version", action="version", version=f"lazysnake {__version__}")
     args = parser.parse_args(argv)
-    path = (args.directory or args.path or Path.cwd()).expanduser()
+    return (args.directory or args.path or Path.cwd()).expanduser()
+
+
+def main(argv: list[str] | None = None) -> int:
+    path = _repository_path(sys.argv[1:] if argv is None else argv)
     if not path.is_dir():
         print(f"lazysnake: not a directory: {path}", file=sys.stderr)
         return 1
