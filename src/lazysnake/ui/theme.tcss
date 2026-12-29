@@ -48,7 +48,7 @@ MainView {
 }
 MainView:focus { border: round $accent; background-tint: $foreground 5%; }
 
-DiffView { height: 1fr; border: round $panel; overflow-x: auto; }
+DiffView { height: 1fr; border: round $panel; overflow-x: auto; overflow-y: scroll; }
 DiffView:focus { border: round $accent; }
 DiffView > .diff--cursor { background: $block-cursor-blurred-background; }
 DiffView:focus > .diff--cursor { background: $block-cursor-background; }

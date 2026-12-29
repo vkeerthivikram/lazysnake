@@ -4,6 +4,7 @@ import asyncio
 import subprocess
 import sys
 
+from lazysnake.config import Config
 from lazysnake.git.runner import Git
 from lazysnake.ui.app import LazysnakeApp
 from lazysnake.ui.paged import PAGE_SIZE
@@ -173,6 +174,7 @@ def test_first_import_skips_optional_screens(tmp_path):
             """
 import sys
 from pathlib import Path
+from lazysnake.config import Config
 from lazysnake.config import Config
 from lazysnake.git.runner import Git
 from lazysnake.ui.app import LazysnakeApp
@@ -593,3 +595,45 @@ async def test_status_count_repaint_and_wrapped_header(repo, eventually):
         await eventually(lambda: bar.region.height > initial.height)
         bar.update_snapshot(RepoSnapshot(branch="main"))
         await eventually(lambda: bar.region.height == initial.height)
+
+
+async def test_diff_scroll_range_survives_short_tall_and_wide_files(repo, eventually):
+    for path in ("a", "b", "c"):
+        repo.write(path, "old\n")
+    repo.commit_all("three tracked files")
+    repo.write("a", "short line\n")
+    repo.write("b", "tall line\n" * 52)
+    repo.write("c", "wide line" + "x" * 200 + "\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test(size=(125, 42)) as pilot:
+        view = app.diff_view
+
+        async def check(path, marker, tall=False, wide=False):
+            await eventually(
+                lambda: (
+                    view.current_fd
+                    and view.current_fd.path == path
+                    and bool(view.max_scroll_y) == tall
+                    and bool(view.max_scroll_x) == wide
+                    and view.vertical_scrollbar.window_virtual_size == len(view.page_rows)
+                )
+            )
+            await app.wait_for_refresh()
+            assert view.scroll_offset == (0, 0)
+            assert any(marker in line.text for line in app.screen._compositor.render_strips())
+
+        await check("a", "short line")
+        await pilot.press("j")
+        await check("b", "tall line", tall=True)
+        await pilot.press("k")
+        await check("a", "short line")
+        await pilot.press("j", "j")
+        await check("c", "wide line", wide=True)
+        await pilot.resize_terminal(80, 24)
+        await pilot.press("k")
+        await check("b", "tall line", tall=True)
+        await pilot.press("enter", "end")
+        await eventually(lambda: view.scroll_y > 0)
+        await pilot.press("escape", "k")
+        await check("a", "short line")
+        assert not repo.git("diff", "--cached")

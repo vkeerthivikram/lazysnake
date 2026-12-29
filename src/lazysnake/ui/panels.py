@@ -1734,6 +1734,23 @@ class StatusBar(Static):
         self.update(label, layout=layout)
 
 
+def _size_preview(pane: ScrollView, size: Size) -> None:
+    # With a fixed vertical scrollbar, changing a short line for many
+    # short lines changes the range but no widget geometry.
+    if (
+        pane.is_mounted
+        and pane.show_vertical_scrollbar
+        and pane.styles.overflow_y == "scroll"
+        and not pane.show_horizontal_scrollbar
+        and pane.scroll_offset == (0, 0)
+        and max(size.width, pane.virtual_size.width) <= pane.scrollable_content_region.width
+    ):
+        pane.set_reactive(ScrollView.virtual_size, size)
+        pane.vertical_scrollbar.window_virtual_size = size.height
+    else:
+        pane.virtual_size = size
+
+
 @bind("preview", DEFAULT_KEYMAP)
 class MainView(ScrollView, can_focus=True):
     """Right-hand pane: rendered text for non-diff views."""
@@ -1788,20 +1805,7 @@ class MainView(ScrollView, can_focus=True):
             width = max((sum(seg.cell_length for seg in row) for row in self._rows), default=0)
         self._strips.clear()
         size = Size(width, len(self._rows))
-        # With a fixed vertical scrollbar, changing a short line for many
-        # short lines changes the range but no widget geometry.
-        if (
-            self.is_mounted
-            and self.show_vertical_scrollbar
-            and self.styles.overflow_y == "scroll"
-            and not self.show_horizontal_scrollbar
-            and self.scroll_offset == (0, 0)
-            and max(width, self.virtual_size.width) <= self.scrollable_content_region.width
-        ):
-            self.set_reactive(MainView.virtual_size, size)
-            self.vertical_scrollbar.window_virtual_size = size.height
-        else:
-            self.virtual_size = size
+        _size_preview(self, size)
         self.scroll_home(animate=False, immediate=True)
         self.refresh()
 
@@ -1967,19 +1971,7 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
         self.page_rows = [self._row(row) for row in self.rows[start : start + self.page_size]]
         width = max((row.text.cell_len for row in self.page_rows), default=0)
         size = Size(width, len(self.page_rows))
-        viewport = self.scrollable_content_region
-        if (
-            not self.show_vertical_scrollbar
-            and not self.show_horizontal_scrollbar
-            and self.scroll_offset == (0, 0)
-            and max(self.virtual_size.width, size.width) <= viewport.width
-            and max(self.virtual_size.height, size.height) <= viewport.height
-        ):
-            # A small page needs a repaint but cannot move either scrollbar.
-            # Avoid scheduling a layout of the entire screen on every key.
-            self.set_reactive(DiffView.virtual_size, size)
-        else:
-            self.virtual_size = size
+        _size_preview(self, size)
         self._page_subtitle()
         self.index = target - start if target is not None else None
         self._reveal_cursor()
