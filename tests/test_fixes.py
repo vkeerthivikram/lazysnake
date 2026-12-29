@@ -745,7 +745,18 @@ async def test_poll_storm_never_blocks_or_corrupts_actions(repo) -> None:
         assert "stash@" in stash_list
 
 
-@pytest.mark.parametrize("tail", [b"", b"\n", b"last", b"last\r", b"a\r\nb\rc", b"x" * 131072])
+@pytest.mark.parametrize(
+    "tail",
+    [
+        b"",
+        b"\n",
+        b"last",
+        b"last\r",
+        b"a\r\nb\rc",
+        # pytest exports the case ID in PYTEST_CURRENT_TEST, which has a size limit on Windows.
+        pytest.param(b"x" * 131072, id="128-KiB-line"),
+    ],
+)
 def test_untracked_line_count_beyond_retained_rows(tmp_path, tail):
     from threading import Event
 
