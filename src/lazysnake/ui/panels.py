@@ -1668,7 +1668,7 @@ class MainView(ScrollView, can_focus=True):
         self.locations: dict[str, int] = {}
         self.border_title = "Main"
         self.file_key: tuple[str, bool, bool] | None = None
-        self._rows: list[list[Segment]] = []
+        self._rows: list[list[Segment]] | UntrackedPreview = []
         self._strips: dict[int, Strip] = {}
         self._paint: tuple[int, int, int, Style] | None = None
 
@@ -1692,7 +1692,7 @@ class MainView(ScrollView, can_focus=True):
         # horizontal extent, allocating Textual strip caches only as needed.
         if isinstance(renderable, UntrackedPreview):
             self.locations = {}
-            self._rows = renderable.rows
+            self._rows = renderable
             width = renderable.width
         else:
             self.locations = preview_locations(renderable)

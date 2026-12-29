@@ -80,6 +80,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Style only the visible rows of untracked previews. Expand tab stops by
+  terminal cell width without building a Rich text object for each line.
+
 - Repaint short and tall file previews without a full layout when only
   the range of a fixed scrollbar changes.
 

@@ -942,3 +942,36 @@ def test_untracked_formatting_stops_between_retained_lines(monkeypatch):
     preview = render_untracked("name", ["first", "obsolete"], stop=stop)
     assert seen == ["name", "first"]
     assert not preview.rows
+
+
+def test_untracked_scroll_retains_numbers_width_and_escaped_controls():
+    from rich.cells import cell_len
+    from rich.style import Style
+
+    lines = [f"{i}\tdata" for i in range(1, MAX_RENDER_LINES + 1)]
+    lines[999] = "before\t\x1b[31m\x00after"
+    lines[-1] = "界" * 20 + "\tend"
+    preview = render_untracked("new", lines, total_lines=len(lines) + 1)
+    for no in (MAX_RENDER_LINES, 10, 1, 999, 1000):
+        number, addition = preview[no + 1]
+        assert number.text == f"      {no:4} "
+        assert number.style == Style.parse("dim")
+        assert addition.style == Style.parse(diff_render_module.ADD)
+        assert "\t" not in addition.text
+    assert preview[1001][1].text == r"+before      \x1b[31m\x00after"
+    assert preview[-3] == preview[MAX_RENDER_LINES + 1]
+    assert preview[-2][0].text == "... (1 more line not shown)"
+    assert preview[-1] == []
+    assert preview.width == max(map(cell_len, preview.plain.splitlines()))
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["名前\t値\t", "a\t\t界\tend", "👩\t表\t\t\t", "e\u0301\t⚙️\t12345678\tnext", "界\t" * 35],
+)
+def test_untracked_unicode_tabs_match_rich_cell_stops(line):
+    from rich.text import Text
+
+    expected = Text(f"         1 +{line}")
+    expected.expand_tabs()
+    assert render_untracked("name", [line]).plain.splitlines()[2] == expected.plain

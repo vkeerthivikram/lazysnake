@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from threading import Event
 
+from rich.cells import cell_len
 from rich.segment import Segment
 from rich.style import Style
 from rich.text import Text
@@ -153,18 +154,48 @@ def render_file_diffs(
 class UntrackedPreview:
     """Physical lines ready for the non-wrapping preview."""
 
-    rows: list[list[Segment]]
+    rows: list[list[Segment] | str]
     width: int
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def __getitem__(self, index: int) -> list[Segment]:
+        row = self.rows[index]
+        if not isinstance(row, str):
+            return row
+        # The first two rows are headers. Only number and style lines that
+        # enter the viewport, where MainView caches the resulting strips.
+        no = (index if index >= 0 else len(self) + index) - 1
+        return [Segment(_untracked_prefix(no), Style.parse("dim")), Segment(row, Style.parse(ADD))]
 
     @property
     def plain(self) -> str:
-        return "\n".join("".join(segment.text for segment in row) for row in self.rows)
+        return "\n".join("".join(segment.text for segment in self[i]) for i in range(len(self)))
+
+
+def _untracked_prefix(no: int) -> str:
+    return f"      {num_column(no)} "
 
 
 def _display_line(value: str) -> str:
-    if value.isprintable():
+    if value.isprintable() or ("\t" in value and value.replace("\t", "").isprintable()):
         return value
     return "".join(c if c.isprintable() or c == "\t" else ascii(c)[1:-1] for c in value)
+
+
+def _expand_preview_tabs(body: str, prefix: str) -> str:
+    if body.isascii():
+        return (prefix + body).expandtabs(8)[len(prefix) :]
+    # Use terminal cells for wide characters. After each tab the next field
+    # starts on a multiple of eight, independent of all earlier fields.
+    fields = body.split("\t")
+    offset = len(prefix)
+    for i in range(len(fields) - 1):
+        field = fields[i] + " "
+        fields[i] = field + " " * (-(offset + cell_len(field)) % 8)
+        offset = 0
+    return "".join(fields)
 
 
 def render_untracked(
@@ -187,30 +218,23 @@ def render_untracked(
         total = total_lines if total_lines is not None else len(content)
     title = Text(f"new file: {_display_line(path)}")
     title.expand_tabs()
-    rows = [
-        [Segment(title.plain, Style.parse(FILE_HEADER))],
-        [Segment(f"@@ -0,0 +1,{total} @@", Style.parse(HEADER))],
-    ]
-    width = max(row[0].cell_length for row in rows)
-    number, addition = Style.parse("dim"), Style.parse(ADD)
+    name = Segment(title.plain, Style.parse(FILE_HEADER))
+    header = Segment(f"@@ -0,0 +1,{total} @@", Style.parse(HEADER))
+    rows: list[list[Segment] | str] = [[name], [header]]
+    width = max(name.cell_length, header.cell_length)
+    # Every retained number fits in the same four cells.
+    prefix = _untracked_prefix(1)
     for no, line in enumerate(lines, start=1):
         if stop is not None and stop.is_set():
             return UntrackedPreview([], 0)
         if no > MAX_RENDER_LINES:
             break
-        prefix = f" {'':4} {num_column(no)} "
         body = "+" + _display_line(line.rstrip("\r\n"))
         if "\t" in body:
-            # Tab stops include the number column and wide characters.
-            if body.isascii():
-                body = (prefix + body).expandtabs(8)[len(prefix) :]
-            else:
-                text = Text(prefix + body)
-                text.expand_tabs()
-                body = text.plain[len(prefix) :]
-        added = Segment(body, addition)
-        width = max(width, len(prefix) + added.cell_length)
-        rows.append([Segment(prefix, number), added])
+            body = _expand_preview_tabs(body, prefix)
+        cells = len(body) if body.isascii() else cell_len(body)
+        width = max(width, len(prefix) + cells)
+        rows.append(body)
     if total > MAX_RENDER_LINES:
         note = Segment(_cap_note(total - MAX_RENDER_LINES), Style.parse(NOTE))
         rows.append([note])
