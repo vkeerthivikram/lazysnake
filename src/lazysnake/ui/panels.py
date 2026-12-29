@@ -474,7 +474,10 @@ class FilesPanel(PagedList[FileRow]):
         if self.marked:
             verb = "unstage" if next(iter(self.marked))[1] else "stage"
             title += f" · {verb} {len(self.marked)} marked"
-        self.border_title = title
+        # Even an identical border title repaints the entire ListView.
+        # A stage often changes only the group heading and one file row.
+        if self.border_title != title:
+            self.border_title = title
         for item in self.children:
             if isinstance(item, FileItem):
                 item.set_class(item.key in self.marked, "marked")
@@ -1235,6 +1238,8 @@ class CommitsPanel(RangeList[GraphCommit]):
 
     @patch_suffix.setter
     def patch_suffix(self, value: str) -> None:
+        if self._patch_suffix == value:
+            return
         self._patch_suffix = value
         self.border_title = self._base_title + value
 
@@ -2412,9 +2417,24 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
 class CommandLog(RichLog):
     """Bottom pane: every git command lazysnake runs on your behalf."""
 
+    _paint_style: Style | None = None
+
     def __init__(self) -> None:
         super().__init__(id="command-log", markup=False, highlight=False, wrap=True, max_lines=500)
         self.border_title = "Command log"
+
+    @property
+    def rich_style(self) -> Style:
+        return self._paint_style if self._paint_style is not None else super().rich_style
+
+    def render_lines(self, crop: Region) -> list[Strip]:
+        # RichLog resolves the same ancestor styles for every line, even
+        # blank ones. Share them for this synchronous paint only.
+        self._paint_style = super().rich_style
+        try:
+            return super().render_lines(crop)
+        finally:
+            self._paint_style = None
 
     virtual_size = Reactive(Size(0, 0))
 
