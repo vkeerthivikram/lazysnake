@@ -410,3 +410,39 @@ async def test_preview_changes_height_without_stale_scrollbars(repo, eventually)
         await eventually(lambda: view.scroll_y > 0)
         await pilot.press("escape", "k")
         await check("a", False, False)
+
+
+async def test_waiting_preview_follows_every_move_and_yields_to_refresh(repo, eventually):
+    for name in "abcdef":
+        repo.write(name, "base\n")
+    repo.commit_all("six files")
+    for name in "abcdef":
+        repo.write(name, f"changed-{name}\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test():
+        panel = app.files_panel
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        async with app._preview_lock:
+            # No event-loop turn between these keys. Cancellation alone would
+            # leave a queue of workers until their tasks have been reaped.
+            for _ in range(3):
+                panel.action_cursor_down()
+            (pending,) = [worker for worker in app.workers if worker.group == "diff"]
+            assert panel.selected_key() == ("d", False)
+            refresh = app.refresh_main()
+            assert pending.is_cancelled
+            panel.action_cursor_down()
+            assert refresh.is_cancelled
+            panel.action_cursor_down()
+            assert panel.selected_key() == ("f", False)
+            assert [key for source, key in app._locations if source == "files"] == [
+                (name, False) for name in "abcdef"
+            ]
+        await eventually(
+            lambda: (
+                app.diff_view.current_fd
+                and app.diff_view.current_fd.path == "f"
+                and not app.workers
+            )
+        )
+        assert not repo.git("diff", "--cached")

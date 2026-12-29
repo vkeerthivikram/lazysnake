@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 
     from rich.text import Text
     from textual.widget import Widget
+    from textual.worker import Worker
 
     from lazysnake.git.models import RepoSnapshot
     from lazysnake.ui.panels import (
@@ -175,6 +176,7 @@ class MainViewMixin:
     """Renders the main pane for the current panel selection."""
 
     _normal_context = 3
+    _queued_navigation: Worker[None] | None = None
 
     if TYPE_CHECKING:
         # App-provided state and infrastructure; app.py is the owner.
@@ -198,8 +200,22 @@ class MainViewMixin:
         snapshot: RepoSnapshot
         _remember_location: Callable[[str], None]
 
+    def refresh_main(self, *, navigating: bool = False) -> Worker[None]:
+        """Share a waiting navigation worker until it samples the current row.
+
+        Keys still update the selection, marks and history synchronously. Starting
+        an exclusive worker per key would repeatedly cancel the whole queue.
+        Explicit refreshes always supersede queued and active reads.
+        """
+        waiting = self._queued_navigation
+        if navigating and waiting is not None and not waiting.is_cancelled:
+            return waiting
+        worker = self._refresh_main(navigating)
+        self._queued_navigation = worker if navigating else None
+        return worker
+
     @work(exclusive=True, group="diff")
-    async def refresh_main(self, *, navigating: bool = False) -> None:
+    async def _refresh_main(self, navigating: bool) -> None:
         """Let a superseded reader reap its child before starting another.
 
         Exclusive workers request cancellation but don't wait for cleanup.
@@ -207,6 +223,7 @@ class MainViewMixin:
         so a burst of keys cannot leave a subprocess per key in flight.
         """
         async with self._preview_lock:
+            self._queued_navigation = None
             await self._render_selection(navigating)
 
     async def _render_selection(self, navigating: bool) -> None:
