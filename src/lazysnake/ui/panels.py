@@ -235,6 +235,9 @@ class FilesPanel(PagedList[FileRow]):
             or self.tree_mode
             or len(self.children) != self.page_size
         ):
+            # A short last page otherwise changes the width of every row.
+            # Release that space when filtering down to a single page.
+            self.styles.overflow_y = "scroll" if len(self.rows) > self.page_size else "auto"
             super()._load_page(target)
             full = len(self.rows) - self.page_start >= self.page_size
             self._flat_rows = self.rows if full and not self.tree_mode else None

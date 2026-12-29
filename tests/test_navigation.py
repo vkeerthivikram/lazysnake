@@ -100,6 +100,8 @@ async def test_paged_file_navigation_and_filter_restore(repo, eventually):
         panel = app.files_panel
         await eventually(lambda: panel.selected_item is not None)
         assert len(panel.children) == PAGE_SIZE
+        await eventually(lambda: panel.max_scroll_y > 0)
+        width = panel.scrollable_content_region.width
         panel.index = PAGE_SIZE - 1
         await pilot.press("j")
         await eventually(lambda: panel.position == PAGE_SIZE)
@@ -108,6 +110,8 @@ async def test_paged_file_navigation_and_filter_restore(repo, eventually):
         await eventually(lambda: panel.position == PAGE_SIZE - 1)
         await pilot.press("end")
         await eventually(lambda: panel.position == PAGE_SIZE * 2)
+        await eventually(lambda: panel.max_scroll_y == 0)
+        assert panel.scrollable_content_region.width == width
         last = panel.selected_item
         await app._refreshed()
         assert panel.selected_item is last
@@ -115,6 +119,7 @@ async def test_paged_file_navigation_and_filter_restore(repo, eventually):
         await eventually(lambda: isinstance(app.screen, InputScreen))
         await pilot.press("0", "0", "3", "enter")
         await eventually(lambda: panel.selected_item.entry.path == "src/003.py")
+        await eventually(lambda: panel.scrollable_content_region.width > width)
         await pilot.press("/", "escape")
         await eventually(lambda: app.screen is app.default_screen)
         assert app.files_filter == "003"
@@ -123,6 +128,7 @@ async def test_paged_file_navigation_and_filter_restore(repo, eventually):
         app.screen.query_one(Input).value = ""
         await pilot.press("enter")
         await eventually(lambda: app.files_filter is None and len(panel.children) == PAGE_SIZE)
+        await eventually(lambda: panel.scrollable_content_region.width == width)
 
 
 async def test_mark_range_across_page_and_reverse(repo, eventually):
