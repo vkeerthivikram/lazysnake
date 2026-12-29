@@ -62,6 +62,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Finish cancelling background work before the terminal closes. A late
+  preview no longer tries to move focus after its screen has closed.
+- Keep a slow preview running across unchanged status polls. A new
+  selection still cancels the previous read, and another edit to the
+  selected file still refreshes the diff.
+- Keep the selected file visible after crossing a page boundary or resizing
+  the terminal, including after a burst of navigation keys.
+
 - Keep Enter, scrolling and Escape on the correct preview when a file
   is binary or the next untracked file is still loading.
 
@@ -79,6 +87,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and detect subsequent edits before redo.
 
 ### Changed
+
+- Reuse file rows when paging through a flat list and keep the scrollbar
+  width steady across pages. Filtering to a short list frees that space.
+- Share a pending preview across rapid cursor moves. Commands and marked
+  ranges still follow each key immediately.
+- Load the custom patch picker and optional history tools on first use.
+- Avoid repainting unchanged panel titles and reuse command log styles
+  within a frame.
 
 - Style only the visible rows of untracked previews. Expand tab stops by
   terminal cell width without building a Rich text object for each line.
