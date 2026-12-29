@@ -275,6 +275,9 @@ class LazysnakeApp(
         self._show_shortcuts("files")
         self.files_panel.focus()
         self.set_interval(self.config.poll_seconds, self._poll_status)
+        # Let fast status and diff reads share the first frame. Slow repositories
+        # still show the empty panes after one frame and can accept input throughout.
+        self.delay_update(1 / 60)
         self.refresh_state()
 
     def _fit_layout(self, width: int, height: int) -> None:

@@ -637,3 +637,34 @@ async def test_diff_scroll_range_survives_short_tall_and_wide_files(repo, eventu
         await pilot.press("escape", "k")
         await check("a", "short line")
         assert not repo.git("diff", "--cached")
+
+
+async def test_slow_first_status_does_not_hold_paint_or_keys(repo, eventually, monkeypatch):
+    from lazysnake.ui import app as ui
+
+    repo.write("README.md", "still loading\n")
+    started, release = asyncio.Event(), asyncio.Event()
+    original = ui.status_records
+
+    async def delayed_status(*args, **kwargs):
+        started.set()
+        await release.wait()
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(ui, "status_records", delayed_status)
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        try:
+            await eventually(started.is_set)
+            await pilot.press("3")
+            await eventually(lambda: app.commits_panel.has_focus and app.commits_panel.size.width)
+            await app.wait_for_refresh()
+            assert any("3 Commits" in row.text for row in app.screen._compositor.render_strips())
+            assert app._refresh_running
+            await pilot.press("1")
+            await eventually(lambda: app.files_panel.has_focus)
+        finally:
+            release.set()
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        assert app.diff_view.current_fd.path == "README.md"
+        assert not repo.git("diff", "--cached")
