@@ -963,6 +963,7 @@ class LazysnakeApp(
             self._screen_mode == 2
             and event.worker.group == "diff"
             and event.state is WorkerState.SUCCESS
+            and self.main_view.is_attached
             and self.screen is self.default_screen
         ):
             self.screen.set_focus(self.diff_view if self.diff_view.display else self.main_view)

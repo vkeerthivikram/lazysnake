@@ -597,3 +597,38 @@ async def test_reused_row_never_retargets_exclude_confirmation(repo, eventually)
         await pilot.press("y")
         await eventually(lambda: len(app.snapshot.files) == 5 and not app.workers)
         assert repo.git("ls-files", "-o", "--exclude-standard").splitlines() == paths[1:]
+
+
+async def test_readonly_result_after_screen_teardown_leaves_preview_alone(repo, eventually):
+    import asyncio
+
+    from rich.text import Text
+    from textual.worker import Worker, WorkerState
+
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    ready, release = asyncio.Event(), asyncio.Event()
+
+    async def final_refresh():
+        # A final poll may have queued a clean-tree message when shutdown
+        # removes the screen. Release it only once the screen stack is gone.
+        ready.set()
+        await release.wait()
+        await app._main_files()
+
+    async with app.run_test():
+        await eventually(lambda: app.main_view.lines and not app.workers)
+        app.action_screen_mode(-1)
+        worker = app.refresh_main()
+        await worker.wait()
+        assert worker.state is WorkerState.SUCCESS
+        app.main_view.show(Text("last visible preview"))
+        reader = asyncio.create_task(final_refresh())
+        await asyncio.wait_for(ready.wait(), timeout=5)
+    assert not app.screen_stack
+    rows = [row.text for row in app.main_view.lines]
+    release.set()
+    await asyncio.wait_for(reader, timeout=5)
+    # Fullscreen focus also follows the diff worker's queued completion.
+    app.on_worker_state_changed(Worker.StateChanged(worker, worker.state))
+    assert [row.text for row in app.main_view.lines] == rows
+    assert not repo.git("status", "--porcelain")

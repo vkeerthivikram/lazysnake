@@ -229,6 +229,8 @@ class MainViewMixin:
             await asyncio.sleep(0)
         async with self._preview_lock:
             self._queued_navigation = None
+            if not self.main_view.is_attached:
+                return
             await self._render_selection(navigating)
 
     async def _render_selection(self, navigating: bool) -> None:
@@ -287,6 +289,10 @@ class MainViewMixin:
     def _show_readonly(
         self, content: Text | UntrackedPreview, key: tuple[str, bool, bool] | None = None
     ) -> None:
+        # A status poll or a slow file read can finish as Textual removes
+        # the screen, before it cancels and joins the remaining workers.
+        if not self.main_view.is_attached:
+            return
         # Enter may have focused Diff before Git reported a binary file or
         # a mode change. Escape must still return to the file list.
         transfer_focus = self.focused is self.diff_view
