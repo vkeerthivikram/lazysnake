@@ -32,6 +32,18 @@ def test_todo_validates_final_order_and_releases_message() -> None:
     assert plan.reword_message == "new B"
 
 
+async def _message_editor(app, eventually) -> TextArea:
+    # The screen is on the stack before Textual mounts and focuses its editor.
+    await eventually(
+        lambda: (
+            isinstance(app.screen, CommitScreen)
+            and isinstance(app.focused, TextArea)
+            and app.focused.is_mounted
+        )
+    )
+    return app.screen.query_one(TextArea)
+
+
 async def test_direct_reword_edits_the_full_message(repo, eventually) -> None:
     message = "Original\n\nFull body\n# Ticket 42\n\nReviewed-by: Test Snake"
     repo.write("note", "text\n")
@@ -40,8 +52,7 @@ async def test_direct_reword_edits_the_full_message(repo, eventually) -> None:
     async with app.run_test() as pilot:
         await eventually(lambda: len(app.commits) == 2)
         await pilot.press("3", "r")
-        await eventually(lambda: isinstance(app.screen, CommitScreen))
-        editor = app.screen.query_one(TextArea)
+        editor = await _message_editor(app, eventually)
         assert editor.text == message
         revised = message.replace("Original", "Revised")
         editor.load_text(revised)
@@ -64,8 +75,7 @@ async def test_todo_from_root_keeps_cursor_and_runs_on_enter(repo, eventually) -
         todo = app.screen
         assert [row.subject for row in todo.plan.entries] == ["initial commit", "Middle", "Last"]
         await pilot.press("down", "r")
-        await eventually(lambda: isinstance(app.screen, CommitScreen))
-        editor = app.screen.query_one(TextArea)
+        editor = await _message_editor(app, eventually)
         assert editor.text == message
         revised = message.replace("Middle", "Reworded")
         editor.load_text(revised)
@@ -91,13 +101,13 @@ async def test_cancel_reword_and_prevent_invalid_folds_before_checkpoint(repo, e
         await eventually(lambda: isinstance(app.screen, RebaseTodoScreen))
         todo = app.screen
         await pilot.press("r")
-        await eventually(lambda: isinstance(app.screen, CommitScreen))
+        await _message_editor(app, eventually)
         await pilot.press("escape", "s", "enter")
         await eventually(lambda: app.screen is todo and todo.plan.entries[0].verb == "squash")
         assert todo.plan.reword_message is None
         await pilot.press("r")
-        await eventually(lambda: isinstance(app.screen, CommitScreen))
-        app.screen.query_one(TextArea).load_text("discarded reword")
+        editor = await _message_editor(app, eventually)
+        editor.load_text("discarded reword")
         await pilot.press("f2", "down", "r")
         await eventually(lambda: app.screen is todo and todo.view.position == 1)
         assert todo.plan.entries[1].verb == "pick"
