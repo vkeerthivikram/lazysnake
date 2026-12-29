@@ -55,7 +55,7 @@ from lazysnake.ui.actions.remote import RemoteActions
 from lazysnake.ui.actions.search import SearchActions
 from lazysnake.ui.actions.stash import StashActions
 from lazysnake.ui.actions.tags import TagActions
-from lazysnake.ui.actions.views import MainViewMixin, RecentDiffs, file_stamp
+from lazysnake.ui.actions.views import MainViewMixin, RecentDiffs
 from lazysnake.ui.actions.worktree import WorktreeActions
 from lazysnake.ui.commands import Command, CommandScreen, Shortcuts
 from lazysnake.ui.panels import (
@@ -201,7 +201,6 @@ class LazysnakeApp(
         self._last_status_raw: str | None = None
         self._recent_diffs = RecentDiffs()
         self._preview_lock = asyncio.Lock()
-        self._last_preview_stamp: tuple[str, int, int, int, int] | None = None
         self._refresh_running = False
         self._refresh_token = 0
         # Git's index allows one writer at a time: `git status` (poll
@@ -413,7 +412,6 @@ class LazysnakeApp(
         # the preview we request here while history loads.
         with self.files_panel.prevent(ListView.Highlighted):
             self.files_panel.set_files(self.snapshot.files, filter_text=self.files_filter)
-        self._last_preview_stamp = self._preview_stamp()
         if self.main_source == "files":
             self._remember_location("files")
             self.refresh_main()
@@ -452,12 +450,6 @@ class LazysnakeApp(
         self._refs_due = loop.time() + REFRESH_REFS_SECONDS
         if self.main_source != "files":
             self.refresh_main()
-
-    def _preview_stamp(self) -> tuple[str, int, int, int, int] | None:
-        item = self.files_panel.selected_item
-        if item is None or item.staged_view:
-            return None
-        return file_stamp(self.git, item.entry.path)
 
     async def _refresh_submodules(self) -> None:
         self.submodules = (

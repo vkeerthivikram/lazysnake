@@ -178,6 +178,7 @@ class MainViewMixin:
     _normal_context = 3
     _queued_navigation: Worker[None] | None = None
     _awaiting_selection = False
+    _last_preview_stamp: tuple[str, int, int, int, int] | None = None
 
     if TYPE_CHECKING:
         # App-provided state and infrastructure; app.py is the owner.
@@ -200,6 +201,12 @@ class MainViewMixin:
         push_screen: Callable[..., Any]
         snapshot: RepoSnapshot
         _remember_location: Callable[[str], None]
+
+    def _preview_stamp(self) -> tuple[str, int, int, int, int] | None:
+        item = self.files_panel.selected_item
+        if item is None or item.staged_view:
+            return None
+        return file_stamp(self.git, item.entry.path)
 
     def refresh_main(self, *, navigating: bool = False) -> Worker[None]:
         """Share a waiting navigation worker until it samples the current row.
@@ -231,6 +238,11 @@ class MainViewMixin:
             self._queued_navigation = None
             if not self.main_view.is_attached:
                 return
+            if self.main_source == "files":
+                # Compare the next poll with the selection actually read, not
+                # the file highlighted at the previous poll. Sample before
+                # awaiting Git so an edit during a slow read stays visible.
+                self._last_preview_stamp = self._preview_stamp()
             await self._render_selection(navigating)
 
     async def _render_selection(self, navigating: bool) -> None:

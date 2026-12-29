@@ -74,12 +74,27 @@ async def test_slow_preview_releases_paint_and_cancels_on_next_key(repo, eventua
         assert app.files_panel.selected_key() == ("b", False)
         assert diff.current_fd is None
         assert any("Loading diff" in row.text for row in app.screen._compositor.render_strips())
+        # An ordinary poll must not cancel and restart the same blocked read.
+        await app._refreshed(force=False)
+        assert not cancelled.is_set()
         await pilot.press("j")
         await eventually(cancelled.is_set)
         await eventually(lambda: diff.current_fd and diff.current_fd.path == "c")
+        await app._refreshed(force=False)
+        await eventually(lambda: not app.workers)
         await app.wait_for_refresh()
         assert calls == ["b", "c"]
         assert any("current-c" in row.text for row in app.screen._compositor.render_strips())
+
+        # A second edit leaves the same porcelain status but needs a new diff.
+        status = app._last_status_raw
+        repo.write("c", "external edit of c\n")
+        await app._refreshed(force=False)
+        await eventually(
+            lambda: diff.current_fd and "+external edit of c" in diff.current_fd.to_patch()
+        )
+        assert app._last_status_raw == status
+        assert calls == ["b", "c", "c"]
         assert not repo.git("diff", "--cached")
 
 
