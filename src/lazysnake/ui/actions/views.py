@@ -222,6 +222,11 @@ class MainViewMixin:
         Queued cursor moves can be cancelled while waiting for this lock,
         so a burst of keys cannot leave a subprocess per key in flight.
         """
+        if navigating:
+            # App.run enables eager task starts on Python 3.12+. Give the
+            # caller time to register this worker before clearing it and
+            # sample the selection after the current batch of keys.
+            await asyncio.sleep(0)
         async with self._preview_lock:
             self._queued_navigation = None
             await self._render_selection(navigating)

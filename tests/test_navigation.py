@@ -412,6 +412,36 @@ async def test_preview_changes_height_without_stale_scrollbars(repo, eventually)
         await check("a", False, False)
 
 
+async def test_rapid_navigation_replaces_preview_with_terminal_task_factory(repo, eventually):
+    import asyncio
+
+    for name in "abc":
+        repo.write(name, "base\n")
+    repo.commit_all("three files")
+    for name in "abc":
+        repo.write(name, f"changed-{name}\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test():
+        panel = app.files_panel
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        loop = asyncio.get_running_loop()
+        previous = loop.get_task_factory()
+        try:
+            # App.run uses eager tasks where available, unlike run_test.
+            loop.set_task_factory(getattr(asyncio, "eager_task_factory", previous))
+            panel.action_cursor_down()
+            panel.action_cursor_down()
+            await eventually(
+                lambda: app.diff_view.current_fd and app.diff_view.current_fd.path == "c"
+            )
+            panel.action_cursor_up()
+            await eventually(
+                lambda: app.diff_view.current_fd and app.diff_view.current_fd.path == "b"
+            )
+        finally:
+            loop.set_task_factory(previous)
+
+
 async def test_waiting_preview_follows_every_move_and_yields_to_refresh(repo, eventually):
     for name in "abcdef":
         repo.write(name, "base\n")
