@@ -177,6 +177,7 @@ class MainViewMixin:
 
     _normal_context = 3
     _queued_navigation: Worker[None] | None = None
+    _awaiting_selection = False
 
     if TYPE_CHECKING:
         # App-provided state and infrastructure; app.py is the owner.
@@ -210,8 +211,11 @@ class MainViewMixin:
         waiting = self._queued_navigation
         if navigating and waiting is not None and not waiting.is_cancelled:
             return waiting
+        # App.run can start the worker eagerly. It may have sampled the
+        # selection or even finished a cached preview before returning.
+        self._awaiting_selection = navigating
         worker = self._refresh_main(navigating)
-        self._queued_navigation = worker if navigating else None
+        self._queued_navigation = worker if self._awaiting_selection else None
         return worker
 
     @work(exclusive=True, group="diff")
@@ -222,12 +226,8 @@ class MainViewMixin:
         Queued cursor moves can be cancelled while waiting for this lock,
         so a burst of keys cannot leave a subprocess per key in flight.
         """
-        if navigating:
-            # App.run enables eager task starts on Python 3.12+. Give the
-            # caller time to register this worker before clearing it and
-            # sample the selection after the current batch of keys.
-            await asyncio.sleep(0)
         async with self._preview_lock:
+            self._awaiting_selection = False
             self._queued_navigation = None
             if not self.main_view.is_attached:
                 return

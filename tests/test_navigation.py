@@ -428,8 +428,13 @@ async def test_rapid_navigation_replaces_preview_with_terminal_task_factory(repo
         previous = loop.get_task_factory()
         try:
             # App.run uses eager tasks where available, unlike run_test.
-            loop.set_task_factory(getattr(asyncio, "eager_task_factory", previous))
+            eager = getattr(asyncio, "eager_task_factory", None)
+            loop.set_task_factory(eager or previous)
             panel.action_cursor_down()
+            if eager is not None:
+                # The first read already acquired the free lock and sampled
+                # b. A move to c must supersede it, never reuse that worker.
+                assert app._queued_navigation is None
             panel.action_cursor_down()
             await eventually(
                 lambda: app.diff_view.current_fd and app.diff_view.current_fd.path == "c"
@@ -437,6 +442,16 @@ async def test_rapid_navigation_replaces_preview_with_terminal_task_factory(repo
             panel.action_cursor_up()
             await eventually(
                 lambda: app.diff_view.current_fd and app.diff_view.current_fd.path == "b"
+            )
+            async with app._preview_lock:
+                panel.action_cursor_up()
+                waiting = app._queued_navigation
+                assert waiting is not None
+                panel.action_cursor_down()
+                panel.action_cursor_down()
+                assert app._queued_navigation is waiting
+            await eventually(
+                lambda: app.diff_view.current_fd and app.diff_view.current_fd.path == "c"
             )
         finally:
             loop.set_task_factory(previous)
