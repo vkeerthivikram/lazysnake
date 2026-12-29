@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
+import sys
 import time
 from pathlib import Path
 from unittest import mock
@@ -95,6 +97,61 @@ async def test_cancel_during_process_launch_reaps_the_child(tmp_path, method):
             await task
     assert proc.killed
     assert proc.wait_calls >= 1
+
+
+@pytest.mark.parametrize("pilot", [True, False], ids=["run_test", "run_async"])
+async def test_quit_joins_worker_during_real_pipe_setup(repo, eventually, monkeypatch, pilot):
+    """Leave a subprocess between fork and pipe connection at Textual shutdown."""
+    from lazysnake.ui.app import LazysnakeApp
+
+    loop = asyncio.get_running_loop()
+    connect = loop.connect_read_pipe
+    spawn = asyncio.create_subprocess_exec
+    connecting = asyncio.Event()
+    processes = []
+    app = LazysnakeApp(Git(repo.root))
+    worker = None
+
+    async def delayed_connect(factory, pipe):
+        connecting.set()
+        await eventually(lambda: worker is not None and worker.is_cancelled)
+        return await connect(factory, pipe)
+
+    async def track_child(*args, **kwargs):
+        proc = await spawn(*args, **kwargs)
+        if args[0] == sys.executable:
+            processes.append(proc)
+        return proc
+
+    async def launch(_pilot):
+        nonlocal worker
+        await eventually(lambda: not app.workers)
+        monkeypatch.setattr(loop, "connect_read_pipe", delayed_connect)
+        monkeypatch.setattr(_SPAWN, track_child)
+        worker = app.run_worker(
+            runner_module.run_helper(sys.executable, "-c", "import time; time.sleep(15)"),
+            group="diff",
+        )
+        await asyncio.wait_for(connecting.wait(), timeout=5)
+        if not pilot:
+            app.exit()
+
+    try:
+        if pilot:
+            async with app.run_test() as driver:
+                await launch(driver)
+        else:
+            await app.run_async(headless=True, auto_pilot=launch)
+        assert worker is not None and worker.is_finished and worker.is_cancelled
+        assert not app.workers
+        (proc,) = processes
+        assert proc.returncode is not None
+        if os.name == "posix":
+            assert proc.returncode == -signal.SIGKILL
+    finally:
+        if worker is not None and not worker.is_finished:
+            worker.cancel()
+            await asyncio.gather(worker.wait(), return_exceptions=True)
 
 
 class _ImmediateProc:
@@ -479,8 +536,6 @@ async def test_run_streaming_timeout_kills_ssh_helper_descendant(repo, tmp_path:
 
 
 async def test_helper_bounded_failure_and_timeout():
-    import sys
-
     helper = runner_module.run_helper
     assert await helper(sys.executable, "-c", "print(42)") in (b"42\n", b"42\r\n")
     with pytest.raises(OSError):

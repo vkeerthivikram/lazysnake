@@ -294,6 +294,26 @@ class LazysnakeApp(
         if self.files_panel.is_mounted and self.screen is self.default_screen:
             self._fit_layout(event.size.width, event.size.height)
 
+    async def on_unmount(self) -> None:
+        """Finish worker cleanup before asyncio cancels subprocess pipe setup.
+
+        Textual requests cancellation but doesn't join workers. Loop shutdown
+        cancels even shielded tasks, including the pipe connectors that the
+        child watcher needs to complete a wait. Join every worker together:
+        one fast WorkerCancelled must not interrupt a slower reap or rollback.
+        """
+        if not self.workers:
+            return
+        joined = asyncio.gather(*(worker.wait() for worker in self.workers), return_exceptions=True)
+        _, pending = await asyncio.wait({joined}, timeout=3)
+        if pending:
+            self.workers.cancel_all()
+            _, pending = await asyncio.wait({joined}, timeout=2)
+            if pending:
+                asyncio.get_running_loop().call_exception_handler(
+                    {"message": "Timed out waiting for worker cleanup at shutdown"}
+                )
+
     # ----------------------------------------------------------------- refresh
 
     def refresh_state(self, force: bool = False) -> Any:

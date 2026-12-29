@@ -606,7 +606,8 @@ async def test_undo_recovers_partial_restore_failure_and_keeps_retry_target(
         assert app._redo_stack == []
 
 
-async def test_cancelled_undo_rolls_back_partial_restore(repo, monkeypatch) -> None:
+@pytest.mark.parametrize("quit_app", [False, True], ids=["cancel", "quit"])
+async def test_cancelled_undo_rolls_back_partial_restore(repo, monkeypatch, quit_app) -> None:
     repo.write("state.txt", "before\n")
     repo.git("add", "state.txt")
     app = LazysnakeApp(Git(repo.root))
@@ -633,19 +634,19 @@ async def test_cancelled_undo_rolls_back_partial_restore(repo, monkeypatch) -> N
 
         monkeypatch.setattr(app_module, "restore", pause_after_partial_restore)
         worker = app.undo()
-        await entered_restore.wait()
-        worker.cancel()
-        try:
-            await worker.wait()
-        except WorkerCancelled:
-            pass
+        await asyncio.wait_for(entered_restore.wait(), timeout=15)
+        if not quit_app:
+            worker.cancel()
+            with pytest.raises(WorkerCancelled):
+                await worker.wait()
 
-        assert calls == 2
-        assert repo.git("rev-parse", "HEAD").strip() == current_tip
-        assert (repo.root / "state.txt").read_text() == "before\n"
-        assert app._undo_stack[-1] is target
-        assert app._redo_stack == []
-        assert app._recovery_snapshots == []
+    assert worker.is_finished and worker.is_cancelled
+    assert calls == 2
+    assert repo.git("rev-parse", "HEAD").strip() == current_tip
+    assert (repo.root / "state.txt").read_text() == "before\n"
+    assert app._undo_stack[-1] is target
+    assert app._redo_stack == []
+    assert app._recovery_snapshots == []
 
 
 async def test_checkpoint_failure_prevents_destructive_action(repo, monkeypatch) -> None:

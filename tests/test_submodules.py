@@ -80,6 +80,7 @@ async def test_bulk_and_selected_registration(repo, tmp_path_factory, eventually
     repo.commit_all("two libraries")
     repo.git("submodule", "deinit", "--all")
     app = LazysnakeApp(Git(repo.root))
+    checkout = repo.root / "vendor/two/lib.txt"
 
     def registered(name):
         return repo.git("config", "--local", "--get", f"submodule.{name}.url", check=False).strip()
@@ -109,7 +110,9 @@ async def test_bulk_and_selected_registration(repo, tmp_path_factory, eventually
         await pilot.press("I")
         await eventually(lambda: isinstance(app.screen, ConfirmScreen))
         await pilot.press("y")
-        await eventually(lambda: registered("alpha.lib"))
+        # A config or checkout change is visible before the action seals
+        # its post-action snapshot. Never start the next review mid-capture.
+        await eventually(lambda: not app.workers and registered("alpha.lib"))
         assert not registered("beta")
         assert not (repo.root / "vendor/one (local)/lib.txt").exists()
         await choose("i")
@@ -120,11 +123,11 @@ async def test_bulk_and_selected_registration(repo, tmp_path_factory, eventually
         repo.git("restore", ".gitmodules")
         await choose("i")
         await pilot.press("y")
-        await eventually(lambda: registered("beta"))
-        assert not (repo.root / "vendor/two/lib.txt").exists()
+        await eventually(lambda: not app.workers and registered("beta"))
+        assert not checkout.exists()
         await choose("u")
         await pilot.press("y")
-        await eventually(lambda: (repo.root / "vendor/two/lib.txt").exists())
+        await eventually(lambda: not app.workers and checkout.exists())
         await choose("d")
         dirty = repo.write("vendor/two/lib.txt", "late edit\n")
         await pilot.press("y")
@@ -134,10 +137,11 @@ async def test_bulk_and_selected_registration(repo, tmp_path_factory, eventually
         repo.git("-C", "vendor/two", "restore", "lib.txt")
         await choose("d")
         await pilot.press("y")
-        await eventually(lambda: not (repo.root / "vendor/two/lib.txt").exists())
+        await eventually(lambda: not app.workers and not checkout.exists())
         await choose("r")
         await pilot.press("y")
-        await eventually(lambda: (repo.root / "vendor/two/lib.txt").exists())
+        await eventually(lambda: not app.workers and checkout.exists())
+        assert app._undo_stack[-1].expected is not None
         assert not repo.git("status", "--porcelain")
 
 
