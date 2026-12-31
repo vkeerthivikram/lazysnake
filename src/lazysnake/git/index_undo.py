@@ -125,21 +125,29 @@ def _locked_index(index: Path) -> Iterator[_Pending]:
 
 async def verify_index_head(git: Git, branch: str, oid: str | None) -> None:
     """A ref-only update can change the base without ever touching index.lock."""
-    # Ask Git for the same identity as the review, including detached and
-    # unborn HEAD. Exclude every path and skip walking upstream history.
-    records = await git.run(
-        "status",
-        "--porcelain=v2",
-        "-z",
-        "--branch",
-        "--no-ahead-behind",
-        "-uno",
-        "--",
-        ":(exclude,glob)**",
-    )
-    status = parse_status(records)
-    if not branch or (status.branch, status.oid) != (branch, oid):
-        raise _error("HEAD changed. Keeping current staged changes.")
+    if oid and branch and branch != "(detached)":
+        # Read both the object and the full symbolic name without scanning
+        # the index. The trailing -- disambiguates a file named HEAD.
+        head = await git.run("rev-parse", "HEAD", "--symbolic-full-name", "HEAD", "--")
+        if head.replace("\r\n", "\n") == f"{oid}\nrefs/heads/{branch}\n--\n":
+            return
+    else:
+        # Detached HEAD has no branch ref. An unborn one has no object.
+        # Ask for the same porcelain identity used to review these states.
+        records = await git.run(
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--branch",
+            "--no-ahead-behind",
+            "-uno",
+            "--",
+            ":(exclude,glob)**",
+        )
+        status = parse_status(records)
+        if branch and (status.branch, status.oid) == (branch, oid):
+            return
+    raise _error("HEAD changed. Keeping current staged changes.")
 
 
 @dataclass(frozen=True, slots=True)

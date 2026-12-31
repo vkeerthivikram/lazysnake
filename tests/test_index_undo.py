@@ -236,3 +236,52 @@ async def test_staging_without_a_current_branch_tip(repo, eventually, detached):
         assert repo.git("show", ":README.md") == "change\n"
         await app.undo().wait()
         assert repo.git("show", ":README.md") == before
+
+
+async def test_linked_worktree_with_a_file_named_head(repo, tmp_path_factory, eventually):
+    linked = tmp_path_factory.mktemp("other") / "linked worktree"
+    repo.git("worktree", "add", "-b", "topic/nested", str(linked))
+    (linked / "HEAD").write_bytes(b"leave this alone\n")
+    (linked / "README.md").write_bytes(b"linked edit\n")
+    app = LazysnakeApp(await Git.discover(linked))
+    async with app.run_test():
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        assert app.snapshot.branch == "topic/nested"
+        entry = next(f for f in app.snapshot.files if f.path == "README.md")
+        assert await app.toggle_stage(entry, staged_view=False).wait()
+        assert repo.git("-C", str(linked), "show", ":README.md") == "linked edit\n"
+        assert repo.git("show", ":README.md") == "initial\n"
+        await app.undo().wait()
+        assert repo.git("-C", str(linked), "show", ":README.md") == "initial\n"
+        assert (linked / "HEAD").read_bytes() == b"leave this alone\n"
+
+
+async def test_external_index_replacement_during_head_check_is_preserved(
+    repo, monkeypatch, eventually
+):
+    repo.write("other", "outside edit\n")
+    repo.git("add", "other")
+    index = repo.root / ".git/index"
+    replacement = index.with_name("alternate-index")
+    replacement.write_bytes(index.read_bytes())
+    repo.git("reset", "-q", "--", "other")
+    repo.write("README.md", "user edit\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        run = app.git.run
+
+        async def replace_after_read(*args, **kwargs):
+            result = await run(*args, **kwargs)
+            if args == ("rev-parse", "HEAD", "--symbolic-full-name", "HEAD", "--"):
+                assert index.with_name("index.lock").is_file()
+                replacement.replace(index)
+            return result
+
+        monkeypatch.setattr(app.git, "run", replace_after_read)
+        await app.toggle_stage_all().wait()
+        assert not replacement.exists()
+        assert repo.git("show", ":README.md") == "initial\n"
+        assert repo.git("show", ":other") == "outside edit\n"
+        assert not app._undo_stack
+        assert not list(index.parent.glob("index.lock*"))
