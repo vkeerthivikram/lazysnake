@@ -103,6 +103,10 @@ async def test_discard_only_the_second_hunk_on_each_side(repo, eventually, stage
         await pilot.press("y")
         expected = "added\n" + base
         await eventually(lambda: path.read_bytes() == expected.encode())
+        # Git can write the file before publishing the index in apply --index.
+        # Wait for the discard to finish before checking both final contents.
+        await eventually(lambda: not any(worker.group == "action" for worker in app.workers))
+        assert path.read_bytes() == expected.encode()
         assert repo.git("show", ":README.md") == (expected if staged else base)
 
 
