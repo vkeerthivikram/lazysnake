@@ -12,6 +12,8 @@ With --walk, j visits previously unseen tracked files before k retraces the path
 With --untracked-lines N, j previews a new file with N lines and k returns
 to a one-line new file. Add --untracked-tabs to render tab-separated columns.
 With --burst each direction is sent in a single write.
+With --dirty-files N, a single Space stages the first of N tracked changes.
+Time the index update and the next file's changed line separately.
 With --immediate, send the first action as soon as the initial change appears.
 The ready timings include launch and this first action through the same endpoints.
 Use --reps 1 to keep the first action separate from steady-state measurements.
@@ -109,6 +111,18 @@ class Terminal:
             self.poll(remaining)
 
 
+async def dirty_neighbors(git: Git, count: int) -> dict[Path, bytes]:
+    """Give Space a next file to select. Keep the requested history length."""
+    changes = {git.repo_root / f"z{i:05}.txt": f"NEXT{i:05}\n".encode() for i in range(count - 1)}
+    for path in changes:
+        path.write_bytes(b"original\n")
+    await git.run("add", "--", "z*.txt")
+    await git.run("commit", "--amend", "--no-edit", "--quiet")
+    for path, data in changes.items():
+        path.write_bytes(data)
+    return changes
+
+
 async def measure(
     repo: Path,
     command: list[str],
@@ -123,9 +137,13 @@ async def measure(
     commits: int = 500,
     extra_files: int = 0,
     immediate: bool = False,
+    dirty_files: int = 0,
 ) -> dict[str, list[float]]:
     git = Git(repo, timeout=10)
     original = await prepare(git, commits, extra_files=extra_files)
+    changed: dict[Path, bytes] = {}
+    if dirty_files:
+        changed = await dirty_neighbors(git, dirty_files)
     if long_diff:
         (repo / "sample.txt").write_text("Edited\n" + "added row\n" * 80 + original, newline="\n")
     modified = (repo / "sample.txt").read_text()
@@ -136,12 +154,13 @@ async def measure(
         raise RuntimeError("Unexpected fixture index")
     if (await git.run("rev-list", "--count", "HEAD")).strip() != str(commits):
         raise RuntimeError("Unexpected fixture history")
-    if (await git.run("ls-files", "-z")).count("\0") != extra_files + 2:
+    if (await git.run("ls-files", "-z")).count("\0") != extra_files + 2 + len(changed):
         raise RuntimeError("Unexpected fixture file count")
     samples: dict[str, list[float]] = {"startup": [], "stage": [], "unstage": []}
     samples.update({"stage-status": [], "unstage-status": []})
-    changed: dict[Path, bytes] = {}
-    if untracked_lines:
+    if dirty_files:
+        samples = {"startup": [], "stage": [], "stage-preview": []}
+    elif untracked_lines:
         await git.run("restore", "--", "sample.txt")
         changed[repo / "a-new.txt"] = b"ZZZZZZ\n"
         row = b"row\tdemo\talpha\tbeta\tend\n" if untracked_tabs else b"new line\n"
@@ -212,30 +231,40 @@ async def measure(
                 ("stage", after, before, modified),
                 ("unstage", before, after, original),
             ):
+                if dirty_files and action == "unstage":
+                    break
                 if not immediate:
                     tty.settle()
                 marker = b"Staged changes" if action == "stage" else b"Unstaged changes"
-                changed = rendered = False
+                output = action + "-status"
+                if dirty_files:
+                    marker = next(iter(changed.values())).rstrip()
+                    output = "stage-preview"
+                published = rendered = False
                 start = perf_counter()
                 os.write(master, b" ")
-                while not (changed and rendered):
-                    if not changed:
+                while not (published and rendered):
+                    if not published:
                         current = index.read_bytes()
                         if expected in current and previous not in current:
                             samples[action].append(elapsed(start))
                             if immediate:
                                 samples["ready-index"] = [elapsed(launch)]
-                            changed = True
+                            published = True
                     if perf_counter() - start > 8 or proc.poll() is not None:
                         raise RuntimeError(
                             f"{command[0]} failed to {action} sample.txt "
-                            f"(index={changed}, status={rendered})"
+                            f"(index={published}, {output}={rendered})"
                         )
-                    if not (changed and rendered) and tty.poll(0.05 if changed else 0.0004, marker):
+                    if not (published and rendered) and tty.poll(
+                        0.05 if published else 0.0004, marker
+                    ):
                         if not rendered:
-                            samples[action + "-status"].append(elapsed(start))
+                            samples[output].append(elapsed(start))
                             if immediate:
-                                samples["ready-status"] = [elapsed(launch)]
+                                samples["ready-preview" if dirty_files else "ready-status"] = [
+                                    elapsed(launch)
+                                ]
                             rendered = True
                 immediate = False
                 if await git.run("show", ":sample.txt") != content:
@@ -261,8 +290,20 @@ async def measure(
                 repo / "sample.txt"
             ).read_bytes() != modified.encode():
                 raise RuntimeError("Navigation modified the worktree")
-        if index.with_name("index.lock").exists() or await git.run(*status_args) != initial_status:
-            raise RuntimeError("Session left an index lock or changed the repository status")
+        if index.with_name("index.lock").exists():
+            raise RuntimeError("Session left an index lock")
+        if dirty_files:
+            expected_status = "M  sample.txt\0" + "".join(f" M {p.name}\0" for p in changed)
+            if (
+                await git.run("status", "--porcelain", "--untracked-files=all", "-z")
+                != expected_status
+                or (repo / "sample.txt").read_bytes() != modified.encode()
+                or await git.run("show", ":sample.txt") != modified
+                or any(p.read_bytes() != data for p, data in changed.items())
+            ):
+                raise RuntimeError("Expected only sample.txt staged and all working edits intact")
+        elif await git.run(*status_args) != initial_status:
+            raise RuntimeError("Session changed the repository status")
         return samples
     finally:
         os.close(master)
@@ -281,7 +322,10 @@ def main() -> None:
     parser.add_argument("--commits", type=int, default=500, help="linear history size")
     parser.add_argument("--extra-files", type=int, default=0, help="additional clean tracked files")
     parser.add_argument("--runs", type=int, default=6, help="sessions per app")
-    parser.add_argument("--reps", type=int, default=3, help="action pairs per session")
+    parser.add_argument("--reps", type=int, help="action pairs per session (default 3)")
+    parser.add_argument(
+        "--dirty-files", type=int, help="stage once and wait for the next file among N edits"
+    )
     parser.add_argument(
         "--immediate", action="store_true", help="send the first input at the first changed line"
     )
@@ -294,6 +338,16 @@ def main() -> None:
     )
     parser.add_argument("--untracked-tabs", action="store_true", help="use tab-separated rows")
     args = parser.parse_args()
+    if args.dirty_files is not None:
+        if not 2 <= args.dirty_files <= 20000 or args.reps not in (None, 1):
+            parser.error("--dirty-files needs 2-20000 changes and a single Space")
+        if args.navigation or args.walk or args.burst or args.long_diff or args.untracked_lines:
+            parser.error("--dirty-files needs its own staging fixture")
+        args.reps = 1
+    else:
+        args.dirty_files = 0
+    if args.reps is None:
+        args.reps = 3
     if args.untracked_tabs and args.untracked_lines < 2:
         parser.error("--untracked-tabs needs --untracked-lines of at least 2")
     if args.untracked_lines:
@@ -313,7 +367,10 @@ def main() -> None:
         parser.error("--runs and --reps must each be between 1 and 100")
     if not (1 <= args.commits <= 100000 and 0 <= args.extra_files <= 20000):
         parser.error("choose 1-100000 commits and 0-20000 additional files")
-    print(f"125x42, {args.commits} commits, {args.extra_files + 2} tracked files")
+    tracked = args.extra_files + 2 + max(args.dirty_files - 1, 0)
+    print(f"125x42, {args.commits} commits, {tracked} tracked files")
+    if args.dirty_files:
+        print(f"One Space with {args.dirty_files} modified files")
     if args.immediate:
         print("First input at the initial changed line. Ready times include startup.")
     if args.untracked_lines:
@@ -340,7 +397,9 @@ def main() -> None:
                 repo = home / "repo"
                 repo.mkdir()
                 with patch.dict(
-                    os.environ, environment(home, navigation=args.navigation), clear=True
+                    os.environ,
+                    environment(home, navigation=args.navigation or bool(args.dirty_files)),
+                    clear=True,
                 ):
                     samples = asyncio.run(
                         measure(
@@ -356,6 +415,7 @@ def main() -> None:
                             commits=args.commits,
                             extra_files=args.extra_files,
                             immediate=args.immediate,
+                            dirty_files=args.dirty_files,
                         )
                     )
             print(f"Run {run + 1} {name} (ms)", flush=True)
@@ -363,6 +423,8 @@ def main() -> None:
                 readings[name].setdefault(action, []).extend(times)
                 print(f"  {action:<8}", ", ".join(f"{t:.1f}" for t in times), flush=True)
     scope = "j/k to changed line" if args.navigation else "Space to index change and status label"
+    if args.dirty_files:
+        scope = "Space to index change and next changed line"
     print(f"Medians in ms (startup to changed line, {scope})")
     for name, results in readings.items():
         print(name, *(f"{key} {statistics.median(vals):.1f}" for key, vals in results.items()))
