@@ -10,7 +10,25 @@ from lazysnake.ui.app import LazysnakeApp
 from lazysnake.ui.modals import ConfirmScreen
 
 
-async def test_push_rejects_change_after_confirmation_opened(remote_repo, eventually):
+async def _confirm_push(app, pilot, eventually, monkeypatch):
+    # A push refresh can cancel a background poll. Wait for the worker the
+    # confirmation submitted, even if it finishes during pilot.press().
+    push = app.push
+    submitted = []
+
+    def track(**kwargs):
+        worker = push(**kwargs)
+        submitted.append(worker)
+        return worker
+
+    monkeypatch.setattr(app, "push", track)
+    await pilot.press("y")
+    await eventually(lambda: submitted)
+    (worker,) = submitted
+    return await worker.wait()
+
+
+async def test_push_rejects_change_after_confirmation_opened(remote_repo, eventually, monkeypatch):
     repo = remote_repo
     app = LazysnakeApp(Git(repo.root))
     async with app.run_test() as pilot:
@@ -19,14 +37,13 @@ async def test_push_rejects_change_after_confirmation_opened(remote_repo, eventu
         await eventually(lambda: isinstance(app.screen, ConfirmScreen))
         assert app.snapshot.oid[:12] in app.screen.prompt
         repo.git("commit", "--allow-empty", "-m", "unexpected commit")
-        await pilot.press("y")
-        await app.workers.wait_for_complete()
+        assert await _confirm_push(app, pilot, eventually, monkeypatch) != 0
         assert not repo.git("ls-remote", "--heads", "origin")
         assert not app.snapshot.upstream
         assert app.snapshot.oid == repo.git("rev-parse", "HEAD").strip()
 
 
-async def test_setup_push_when_a_tag_has_the_branch_name(remote_repo, eventually):
+async def test_setup_push_when_a_tag_has_the_branch_name(remote_repo, eventually, monkeypatch):
     repo = remote_repo
     repo.git("tag", "main")
     repo.git("commit", "--allow-empty", "-m", "branch version")
@@ -35,8 +52,7 @@ async def test_setup_push_when_a_tag_has_the_branch_name(remote_repo, eventually
         await eventually(lambda: app.snapshot.oid)
         await pilot.press("P")
         await eventually(lambda: isinstance(app.screen, ConfirmScreen))
-        await pilot.press("y")
-        await app.workers.wait_for_complete()
+        assert await _confirm_push(app, pilot, eventually, monkeypatch) == 0
         assert app.snapshot.upstream == "origin/main"
         assert repo.git("ls-remote", "--heads", "origin").split()[0] == app.snapshot.oid
         assert not repo.git("ls-remote", "--tags", "origin")
