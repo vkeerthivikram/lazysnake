@@ -12,6 +12,9 @@ With --walk, j visits previously unseen tracked files before k retraces the path
 With --untracked-lines N, j previews a new file with N lines and k returns
 to a one-line new file. Add --untracked-tabs to render tab-separated columns.
 With --burst each direction is sent in a single write.
+With --immediate, send the first action as soon as the initial change appears.
+The ready timings include launch and this first action through the same endpoints.
+Use --reps 1 to keep the first action separate from steady-state measurements.
 Timings include all navigation keys through the destination diff. No existing repository,
 personal Git config or remote is used.
 """
@@ -119,6 +122,7 @@ async def measure(
     untracked_tabs: bool = False,
     commits: int = 500,
     extra_files: int = 0,
+    immediate: bool = False,
 ) -> dict[str, list[float]]:
     git = Git(repo, timeout=10)
     original = await prepare(git, commits, extra_files=extra_files)
@@ -166,7 +170,7 @@ async def measure(
     try:
         try:
             termios.tcsetwinsize(slave, (42, 125))
-            start = perf_counter()
+            launch = perf_counter()
             proc = subprocess.Popen(
                 command,
                 cwd=repo,
@@ -180,9 +184,9 @@ async def measure(
         initial = b"ZZZZZZ" if navigation else b"Edited"
         markers = [data.rstrip() for data in changed.values()] if walk else []
         while not tty.poll(0.05, markers[0] if walk else initial):
-            if perf_counter() - start > 8 or proc.poll() is not None:
+            if perf_counter() - launch > 8 or proc.poll() is not None:
                 raise RuntimeError(f"{command[0]} did not render the changed line")
-        samples["startup"].append(elapsed(start))
+        samples["startup"].append(elapsed(launch))
         if navigation:
             if burst:
                 steps = [("forward", b"j" * reps, markers[-1]), ("return", b"k" * reps, markers[0])]
@@ -192,19 +196,24 @@ async def measure(
             else:
                 steps = [("next", b"j", b"Edited"), ("previous", b"k", b"ZZZZZZ")] * reps
             for name, key, marker in steps:
-                tty.settle()
+                if not immediate:
+                    tty.settle()
                 start = perf_counter()
                 os.write(master, key)
                 while not tty.poll(0.05, marker):
                     if perf_counter() - start > 8 or proc.poll() is not None:
                         raise RuntimeError(f"{command[0]} did not show {name} file")
                 samples[name].append(elapsed(start))
+                if immediate:
+                    samples["ready-" + name] = [elapsed(launch)]
+                    immediate = False
         for _ in range(0 if navigation else reps):
             for action, expected, previous, content in (
                 ("stage", after, before, modified),
                 ("unstage", before, after, original),
             ):
-                tty.settle()
+                if not immediate:
+                    tty.settle()
                 marker = b"Staged changes" if action == "stage" else b"Unstaged changes"
                 changed = rendered = False
                 start = perf_counter()
@@ -214,6 +223,8 @@ async def measure(
                         current = index.read_bytes()
                         if expected in current and previous not in current:
                             samples[action].append(elapsed(start))
+                            if immediate:
+                                samples["ready-index"] = [elapsed(launch)]
                             changed = True
                     if perf_counter() - start > 8 or proc.poll() is not None:
                         raise RuntimeError(
@@ -223,7 +234,10 @@ async def measure(
                     if not (changed and rendered) and tty.poll(0.05 if changed else 0.0004, marker):
                         if not rendered:
                             samples[action + "-status"].append(elapsed(start))
+                            if immediate:
+                                samples["ready-status"] = [elapsed(launch)]
                             rendered = True
+                immediate = False
                 if await git.run("show", ":sample.txt") != content:
                     raise RuntimeError(f"Incorrect index after {action}")
                 if (repo / "sample.txt").read_bytes() != modified.encode():
@@ -268,6 +282,9 @@ def main() -> None:
     parser.add_argument("--extra-files", type=int, default=0, help="additional clean tracked files")
     parser.add_argument("--runs", type=int, default=6, help="sessions per app")
     parser.add_argument("--reps", type=int, default=3, help="action pairs per session")
+    parser.add_argument(
+        "--immediate", action="store_true", help="send the first input at the first changed line"
+    )
     parser.add_argument("--navigation", action="store_true", help="measure j/k through diff output")
     parser.add_argument("--long-diff", action="store_true", help="use an 81-line insertion")
     parser.add_argument("--walk", action="store_true", help="visit new files then retrace with k")
@@ -297,6 +314,8 @@ def main() -> None:
     if not (1 <= args.commits <= 100000 and 0 <= args.extra_files <= 20000):
         parser.error("choose 1-100000 commits and 0-20000 additional files")
     print(f"125x42, {args.commits} commits, {args.extra_files + 2} tracked files")
+    if args.immediate:
+        print("First input at the initial changed line. Ready times include startup.")
     if args.untracked_lines:
         print(f"Two untracked files with 1 and {args.untracked_lines} lines")
         if args.untracked_tabs:
@@ -336,6 +355,7 @@ def main() -> None:
                             untracked_tabs=args.untracked_tabs,
                             commits=args.commits,
                             extra_files=args.extra_files,
+                            immediate=args.immediate,
                         )
                     )
             print(f"Run {run + 1} {name} (ms)", flush=True)
