@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from textual import work
 from textual.app import ScreenStackError
+from textual.geometry import Region
 from textual.widgets import ListView
 
 from lazysnake.git.diff import FileDiff, parse_diff
@@ -290,7 +291,8 @@ class MainViewMixin:
                     await asyncio.wait([fetch], timeout=0.006)
             finally:
                 # A screen timer that fired during the batch may have paused.
-                widget.refresh()
+                # Wake it without expanding pending damage to the whole pane.
+                widget.refresh(Region(0, 0, 1, 1))
             await fetch
         finally:
             # asyncio.wait doesn't cancel its children on supersession.

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar, TypeVar
+from typing import TYPE_CHECKING, ClassVar, Self, TypeVar
 
 from rich.cells import cell_len
 from rich.markup import escape
@@ -1749,7 +1749,13 @@ def _size_preview(pane: ScrollView, size: Size) -> None:
         and max(size.width, pane.virtual_size.width) <= pane.scrollable_content_region.width
     ):
         pane.set_reactive(ScrollView.virtual_size, size)
-        pane.vertical_scrollbar.window_virtual_size = size.height
+        bar = pane.vertical_scrollbar
+        if max(size.height, bar.window_virtual_size) <= bar.window_size:
+            # The fixed track has no thumb until the content overflows.
+            # Keep its range accurate for a resize without repainting it.
+            bar.set_reactive(type(bar).window_virtual_size, size.height)
+        else:
+            bar.window_virtual_size = size.height
     else:
         pane.virtual_size = size
 
@@ -1929,6 +1935,33 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
         row = self.page_rows[self.index]
         return row if row.hunk_index >= 0 else None
 
+    _changing_title = False
+
+    def _show_title(self, text: str) -> None:
+        # Textual's title setter requests an immediate full-widget refresh.
+        # Limit just that synchronous request, leaving pending damage intact.
+        self._changing_title = True
+        try:
+            self.border_title = text
+        finally:
+            self._changing_title = False
+
+    def refresh(
+        self, *regions: Region, repaint: bool = True, layout: bool = False, recompose: bool = False
+    ) -> Self:
+        """A loading or staging title can change while the same rows stay visible."""
+        if (
+            self._changing_title
+            and not regions
+            and self.is_mounted
+            and not layout
+            and not recompose
+        ):
+            x, y = self.content_offset
+            if y and self.outer_size.width:
+                regions = (Region(-x, -y, self.outer_size.width, y),)
+        return super().refresh(*regions, repaint=repaint, layout=layout, recompose=recompose)
+
     def invalidate(self, *, keep_rows: bool = False) -> None:
         """A page of coordinates is only meaningful with its original patch."""
         if self.selection_anchor is not None:
@@ -1941,7 +1974,7 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
         # A whole-file stage often leaves identical hunks on the other
         # side. Keep the rendered page inert until Git verifies the new side.
         if keep_rows and self._rendered:
-            self.border_title = "Loading diff…"
+            self._show_title("Loading diff…")
             return
         self._rendered = None
         self.border_title = "Diff"
@@ -1971,6 +2004,7 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
 
     def _load_page(self, target: int | None) -> None:
         start = self.page_start = (target or 0) // self.page_size * self.page_size
+        previous_height = len(self.page_rows)
         self.page_rows = [self._row(row) for row in self.rows[start : start + self.page_size]]
         width = max((row.text.cell_len for row in self.page_rows), default=0)
         size = Size(width, len(self.page_rows))
@@ -1978,7 +2012,9 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
         self._page_subtitle()
         self.index = target - start if target is not None else None
         self._reveal_cursor()
-        self.refresh()
+        # A shorter patch must erase the old tail. Scrolling and style
+        # changes still invalidate the full viewport through ScrollView.
+        self.refresh_lines(0, max(previous_height, len(self.page_rows)))
 
     def select_position(self, position: int) -> None:
         if position == self.position:
@@ -2057,6 +2093,7 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
         self._expanded = expanded
         self._origin = None
         self._match_order.clear()
+        marked = self.selection_anchor is not None
         self.selection_anchor = None
         previous = self._rendered
         self._rendered = self.current_fd = fd
@@ -2068,7 +2105,7 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
             title += "  · staged · Space unstages"
         if expanded:
             title += "  · whole file"
-        self.border_title = title
+        self._show_title(title)
         if (
             previous is not None
             and previous.path == fd.path
@@ -2076,7 +2113,8 @@ class DiffView(PageNavigation[DiffPosition], ScrollView, can_focus=True):
             and previous.hunks == fd.hunks
         ):
             self.action_first_row()
-            self._paint_selection()
+            if marked:
+                self._paint_selection()
             self._land_context()
             return
         expected = sum(1 + len(hunk.lines) for hunk in fd.hunks)

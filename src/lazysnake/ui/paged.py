@@ -86,11 +86,13 @@ class PageNavigation(Generic[T], _Widget):
 
     def _page_subtitle(self) -> None:
         end = min(len(self.rows), self.page_start + self.page_size)
-        self.border_subtitle = (
+        subtitle = (
             f"{self.page_start + 1}-{end} of {len(self.rows)}"
             if len(self.rows) > self.page_size
             else ""
         )
+        if self.border_subtitle != subtitle:
+            self.border_subtitle = subtitle
 
     def select_position(self, position: int) -> None:
         if not 0 <= position < len(self.rows) or isinstance(self.rows[position], str):
