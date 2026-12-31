@@ -223,11 +223,11 @@ class FilesPanel(PagedList[FileRow]):
         return row[0].path, row[1]
 
     def _load_page(self, target: int | None) -> None:
-        """Recycle one page of flat rows only while the same model is installed.
+        """Reuse flat file rows across page turns and small status changes.
 
         Group headings stay disabled ListItems. Keep spare slots hidden on a
         short final page so going back doesn't mount the whole list again.
-        Changed status, filtering and tree rebuilds use a fresh keyed page.
+        A status refresh may keep unchanged file widgets in their original order.
         """
         if (
             target is None
@@ -238,9 +238,12 @@ class FilesPanel(PagedList[FileRow]):
             # A short last page otherwise changes the width of every row.
             # Release that space when filtering down to a single page.
             self.styles.overflow_y = "scroll" if len(self.rows) > self.page_size else "auto"
-            super()._load_page(target)
-            full = len(self.rows) - self.page_start >= self.page_size
-            self._flat_rows = self.rows if full and not self.tree_mode else None
+            if target is None or not self._keep_unchanged_items(target):
+                super()._load_page(target)
+            # On a freshly shortened last page some old widgets may
+            # still be awaiting removal. Never recycle those on a quick Home.
+            partial = self.page_start > 0 and len(self.rows) - self.page_start < self.page_size
+            self._flat_rows = None if self.tree_mode or partial else self.rows
         else:
             self.index = None
             self.page_start = target // self.page_size * self.page_size
@@ -248,6 +251,47 @@ class FilesPanel(PagedList[FileRow]):
             self._page_subtitle()
             self.index = target - self.page_start
         self.call_after_refresh(self._reveal_cursor)
+
+    def _keep_unchanged_items(self, target: int) -> bool:
+        """Keep file widgets for the same entry and side when the groups change."""
+        if self.tree_mode or self._flat_rows is None or self._flat_rows is self.rows:
+            return False
+        start = target // self.page_size * self.page_size
+        page = self.rows[start : start + self.page_size]
+        old = self._flat_rows[self.page_start : self.page_start + self.page_size]
+        if len(self.children) != len(old) or any(not c.display for c in self.children):
+            return False
+
+        available = {c.key: c for c in self.children if isinstance(c, FileItem)}
+        keep: dict[int, FileItem] = {}
+        for i, row in enumerate(page):
+            if isinstance(row, tuple):
+                match = available.pop((row[0].path, row[1]), None)
+                if match and match.entry == row[0]:
+                    keep[i] = match
+        retained = set(keep.values())
+        # A large replacement is cheaper to mount in one batch.
+        if len(retained) < 2 or len(retained) * 2 < max(len(old), len(page)):
+            return False
+        if [c for c in self.children if c in retained] != list(keep.values()):
+            return False
+
+        # Remove asynchronously but make every cursor position point at
+        # its new row immediately, even for the very next key in a burst.
+        self.index = None
+        self.page_start = start
+        discarded = [c for c in self.children if c not in retained]
+        for child in discarded:
+            self.move_child(child, after=-1)
+        for i, row in enumerate(page):
+            if i not in keep:
+                item = PageHeading(row) if isinstance(row, str) else self.render_item(row)
+                self.mount(item, before=i if i < len(self.children) else None)
+        if discarded:
+            self.remove_children(discarded)
+        self._page_subtitle()
+        self.index = target - self.page_start
+        return True
 
     def _reuse_page(self, page: list[FileRow | str]) -> None:
         headings = [child for child in self.children if isinstance(child, PageHeading)]
@@ -331,7 +375,7 @@ class FilesPanel(PagedList[FileRow]):
                 updates.append((child, *row))
             else:
                 return False
-        self.rows = rows
+        self.rows = self._flat_rows = rows
         for item, entry, staged in updates:
             item.update_status(entry, staged)
         for label, title in headings:

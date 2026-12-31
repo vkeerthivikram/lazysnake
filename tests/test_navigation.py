@@ -653,3 +653,78 @@ async def test_readonly_result_after_screen_teardown_leaves_preview_alone(repo, 
     app.on_worker_state_changed(Worker.StateChanged(worker, worker.state))
     assert [row.text for row in app.main_view.lines] == rows
     assert not repo.git("status", "--porcelain")
+
+
+async def test_status_refresh_preserves_only_unchanged_file_widgets(repo, eventually):
+    from lazysnake.ui.panels import FileItem
+
+    paths = [f"file-{i:03}" for i in range(11)]
+    for path in paths:
+        repo.write(path, "base\n")
+    repo.commit_all("many changes")
+    for path in paths:
+        repo.write(path, f"edited {path}\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    panel = app.files_panel
+    panel.page_size = 8
+    async with app.run_test(size=(125, 42)) as pilot:
+
+        async def ready(path):
+            await eventually(
+                lambda: (
+                    panel.selected_key() == (path, False)
+                    and app.diff_view.current_fd
+                    and app.diff_view.current_fd.path == path
+                    and not app.workers
+                )
+            )
+            await app.wait_for_refresh()
+            assert [c for c in panel.children if c.highlighted] == [panel.selected_item]
+            assert panel.content_region.contains_region(panel.selected_item.region)
+
+        await ready(paths[0])
+        before = {c.key: c for c in panel.children if isinstance(c, FileItem)}
+        await pilot.press("space")
+        await ready(paths[1])
+        assert panel.selected_item is before[paths[1], False]
+        assert before[paths[0], False] not in panel.children
+        assert repo.git("diff", "--cached", "--name-only").splitlines() == paths[:1]
+        await pilot.click(before[paths[2], False])
+        await ready(paths[2])
+        await pilot.press("space")
+        await ready(paths[3])
+        assert repo.git("diff", "--cached", "--name-only").splitlines() == paths[:1] + paths[2:3]
+        repo.write(paths[2], "later unreviewed edit\n")
+        await app.undo().wait()
+        await ready(paths[3])
+        assert repo.git("diff", "--cached", "--name-only").splitlines() == paths[:1]
+        assert (repo.root / paths[2]).read_text() == "later unreviewed edit\n"
+
+
+async def test_shrinking_last_page_then_immediate_home_keeps_every_row(repo, eventually):
+    from lazysnake.git.models import FileEntry
+
+    paths = [f"file-{i:03}" for i in range(15)]
+    for path in paths:
+        repo.write(path, "untracked\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    panel = app.files_panel
+    panel.page_size = 8
+    async with app.run_test() as pilot:
+        await eventually(lambda: panel.selected_item and not app.workers)
+        await pilot.press("end", "up")
+        assert panel.selected_key() == (paths[-2], False)
+        # Drop one file and return to the first page before Textual has
+        # finished removing the old tail widget.
+        (repo.root / paths[-1]).unlink()
+        panel.set_files(
+            [FileEntry(path=p, index_status="?", worktree_status="?") for p in paths[:-1]]
+        )
+        assert panel.selected_key() == (paths[-2], False)
+        panel.action_first_row()
+        assert panel.selected_item.key == (paths[0], False)
+        await app.wait_for_refresh()
+        await app.wait_for_refresh()
+        assert len(panel.children) == panel.page_size
+        assert [c.key for c in panel.children[1:]] == [(p, False) for p in paths[:7]]
+        assert not repo.git("diff", "--cached")
