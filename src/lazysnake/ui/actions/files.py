@@ -153,6 +153,7 @@ class FilesActions:
             *args,
             index_only=True,
             input=patch,
+            index_paths=(fd.path,),
             prepare=lambda: self._verify_diff(fd, reverse, context),
             refresh_on_error=True,
             success="Updated index" if index_preimage else "Unstaged" if reverse else "Staged",
@@ -207,9 +208,18 @@ class FilesActions:
                 *paths,
                 prepare=check,
                 index_only=True,
+                index_paths=tuple(selected),
             )
         else:
-            ok = await self.mutate("stage", "add", "--", *paths, prepare=check, index_only=True)
+            ok = await self.mutate(
+                "stage",
+                "add",
+                "--",
+                *paths,
+                prepare=check,
+                index_only=True,
+                index_paths=tuple(selected),
+            )
         return ok
 
     @work(exclusive=True, group="action")
@@ -227,6 +237,7 @@ class FilesActions:
             "--pathspec-file-nul",
             input=pathspec_input(paths),
             index_only=True,
+            index_paths=tuple(paths),
             prepare=file_guard(self.git, paths),
             success=f"{verb}d {len(entries)} files",
         )
@@ -235,10 +246,24 @@ class FilesActions:
     async def toggle_stage_all(self) -> None:
         if self.snapshot.in_conflict:
             self.notify("Resolve conflicts before staging all files", severity="warning")
-        elif self.snapshot.unstaged_files:
-            await self.mutate("stage all", "add", "-A", index_only=True)
-        elif self.snapshot.staged_files:
-            await self.mutate("unstage all", "reset", "-q", "--", ":/", index_only=True)
+        elif files := self.snapshot.unstaged_files:
+            await self.mutate(
+                "stage all",
+                "add",
+                "-A",
+                index_only=True,
+                index_paths=tuple(file_paths(files, include_renames=False)),
+            )
+        elif files := self.snapshot.staged_files:
+            await self.mutate(
+                "unstage all",
+                "reset",
+                "-q",
+                "--",
+                ":/",
+                index_only=True,
+                index_paths=tuple(file_paths(files, include_renames=True)),
+            )
 
     # discard ---------------------------------------------------------------
 

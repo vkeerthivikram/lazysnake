@@ -60,6 +60,33 @@ _STATE_DIRS = ("bisect", "rebase-apply", "rebase-merge", "sequencer")
 
 
 @dataclass
+class IndexScope:
+    """Compare entries outside one fallback staging selection across two captures."""
+
+    paths: frozenset[str]
+    unchanged: bool = False
+    _previous: bytes | None = None
+
+    def observe(self, listing: str) -> None:
+        # NUL records contain the flags, mode, object, conflict stage and
+        # path. Only the first tab separates the path, which may contain
+        # further tabs or newlines. Avoid a second full list of entries.
+        digest = hashlib.sha256()
+        start = 0
+        while start < len(listing):
+            end = listing.find("\0", start)
+            tab = listing.find("\t", start, end)
+            if end < 0 or tab <= start or tab + 1 == end:
+                raise _snapshot_error("verify index", "Incomplete index entry.")
+            if listing[tab + 1 : end] not in self.paths:
+                digest.update(listing[start : end + 1].encode("utf-8", "surrogateescape"))
+            start = end + 1
+        current = digest.digest()
+        self.unchanged = self._previous == current
+        self._previous = current
+
+
+@dataclass
 class Snapshot:
     head: str | None  # HEAD sha, None when the symbolic branch was unborn
     index_tree: str | None  # None when the index was conflicted
@@ -161,6 +188,7 @@ async def capture(
     previous_snapshot: str | None,
     *,
     remove_paths: tuple[str, ...] = (),
+    index_scope: IndexScope | None = None,
 ) -> Snapshot:
     """Snapshot the repository state.
 
@@ -184,7 +212,9 @@ async def capture(
                     "--stage",
                     "--resolve-undo",
                     "-z",
-                    max_output_bytes=16 * 1024 * 1024,
+                    # Use the same budget for sealing and verifying undo.
+                    # The limit decides whether we compare entries or bytes.
+                    max_output_bytes=32 * 1024 * 1024,
                 )
             )
             ignored_entries = reads.create_task(
@@ -218,6 +248,10 @@ async def capture(
     if incomplete:
         raise _snapshot_error("read index", "Incomplete list of tracked ignored paths.")
     listing, truncated = entries.result()
+    if index_scope is not None:
+        if truncated:
+            raise _snapshot_error("verify index", "Index entries exceed the safety limit.")
+        await asyncio.to_thread(index_scope.observe, listing)
     unmerged = listing.startswith(("M ", "m ")) or "\0M " in listing or "\0m " in listing
     if truncated and not unmerged:
         first_conflict, _ = await git.run("ls-files", "-u", "-z", max_output_bytes=1)

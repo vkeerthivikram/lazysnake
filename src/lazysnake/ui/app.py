@@ -40,7 +40,7 @@ from lazysnake.git.merge import bisect_in_progress
 from lazysnake.git.models import RepoSnapshot
 from lazysnake.git.runner import Git, GitError, pump_lines, start_process, terminate_process
 from lazysnake.git.sequencer import active_sequencer
-from lazysnake.git.snapshot import Snapshot, capture, restore
+from lazysnake.git.snapshot import IndexScope, Snapshot, capture, restore
 from lazysnake.git.stash import FORMAT as STASH_FORMAT
 from lazysnake.git.stash import StashEntry, StashRename, parse_stash
 from lazysnake.git.status import parse_status, status_records
@@ -569,6 +569,7 @@ class LazysnakeApp(
         *args: str,
         checkpoint: bool = True,
         index_only: bool = False,
+        index_paths: tuple[str, ...] = (),
         ref_change: StashRename | UpstreamUpdate | None = None,
         finish_move: MovedBranches | None = None,
         continuation: bool = False,
@@ -589,7 +590,7 @@ class LazysnakeApp(
         elif ref_change:
             display = f"update {ref_change.local.ref} to {ref_change.target.sha}"
         reviewed = self.snapshot
-        fallback_index = False
+        index_scope = None
         try:
             async with self._git_lock:
                 if ref_change:
@@ -621,7 +622,7 @@ class LazysnakeApp(
                         return output
                     # Nonstandard indexes use a full checkpoint and a real
                     # index write. Recheck HEAD just before that write.
-                    fallback_index = True
+                    index_scope = IndexScope(frozenset(index_paths))
                     check_selection = prepare
 
                     async def check_index() -> None:
@@ -646,6 +647,8 @@ class LazysnakeApp(
                     try:
                         if remove_paths:
                             checkpoint_target = await self._checkpoint(remove_paths=remove_paths)
+                        elif index_scope is not None:
+                            checkpoint_target = await self._checkpoint(index_scope=index_scope)
                         else:
                             checkpoint_target = await self._checkpoint()
                     except GitError as err:
@@ -669,7 +672,7 @@ class LazysnakeApp(
                         # These checks only read the proposed patch or
                         # staging selection. Other prepare callbacks can
                         # install files and need their recovery checkpoint.
-                        if (remove_paths or fallback_index) and stacks is not None:
+                        if (remove_paths or index_scope is not None) and stacks is not None:
                             self._undo_stack[:], self._redo_stack[:] = stacks
                         raise
                     except GitError:
@@ -696,9 +699,7 @@ class LazysnakeApp(
                         out: str = await self.git.run(*args, **kwargs)
                     finally:
                         if checkpoint_target:
-                            await self._seal_checkpoint(
-                                checkpoint_target, index_only=fallback_index
-                            )
+                            await self._seal_checkpoint(checkpoint_target, index_scope=index_scope)
                     if move_snapshot:
                         move_snapshot.move = finish_move
                 except GitError:
@@ -721,20 +722,24 @@ class LazysnakeApp(
         await last.verify_current(self.git, await capture(self.git, self._last_snapshot_commit))
         return last
 
-    async def _seal_checkpoint(self, target: Snapshot, *, index_only: bool = False) -> None:
+    async def _seal_checkpoint(
+        self, target: Snapshot, *, index_scope: IndexScope | None = None
+    ) -> None:
         """Bind full undo to the observed post-action state while holding the writer lock."""
         target.expected = None
         try:
-            after = await capture(self.git, self._last_snapshot_commit)
+            after = await capture(self.git, self._last_snapshot_commit, index_scope=index_scope)
         except (GitError, OSError) as err:
             self.notify(
                 f"Could not verify the resulting state. Undo blocked: {err}", severity="error"
             )
             return
         self._last_snapshot_commit = after.worktree_commit
-        # A full snapshot can also restore files and refs. Staging owns
-        # none of those changes, even if they arrived during the write.
-        if index_only and after.non_index_key() != target.non_index_key():
+        # A full restore also affects unrelated index entries, files and
+        # refs. Never attribute concurrent changes to our staging action.
+        if index_scope is not None and (
+            not index_scope.unchanged or after.non_index_key() != target.non_index_key()
+        ):
             self.notify(
                 "Other changes appeared while staging. Undo blocked to preserve them.",
                 severity="error",
@@ -742,9 +747,13 @@ class LazysnakeApp(
             return
         target.expected = after.restore_key()
 
-    async def _checkpoint(self, *, remove_paths: tuple[str, ...] = ()) -> Snapshot:
+    async def _checkpoint(
+        self, *, remove_paths: tuple[str, ...] = (), index_scope: IndexScope | None = None
+    ) -> Snapshot:
         """Snapshot full repo state before a mutating action; clears redo."""
-        snap = await capture(self.git, self._last_snapshot_commit, remove_paths=remove_paths)
+        snap = await capture(
+            self.git, self._last_snapshot_commit, remove_paths=remove_paths, index_scope=index_scope
+        )
         self._last_snapshot_commit = snap.worktree_commit
         # Dedupe on content, not the chained snapshot commit SHA (see
         # Snapshot.content_key) — two no-op actions from identical state
@@ -773,6 +782,7 @@ class LazysnakeApp(
         prepare: Callable[[], Awaitable[None]] | None = None,
         remove_paths: tuple[str, ...] = (),
         index_only: bool = False,
+        index_paths: tuple[str, ...] = (),
         ref_change: StashRename | UpstreamUpdate | None = None,
         finish_move: MovedBranches | None = None,
         continuation: bool = False,
@@ -792,6 +802,7 @@ class LazysnakeApp(
                 input=input,
                 checkpoint=checkpoint,
                 index_only=index_only,
+                index_paths=index_paths,
                 ref_change=ref_change,
                 finish_move=finish_move,
                 continuation=continuation,

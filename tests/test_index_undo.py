@@ -399,3 +399,150 @@ async def test_fallback_index_seal_only_allows_index_changes(
             assert repo.git("show", ":README.md") == "initial\n"
             await app.redo().wait()
             assert repo.git("show", ":README.md") == "stage this\n"
+
+
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("external", ["stage", "flag", "none"])
+async def test_fallback_seal_preserves_unrelated_index_write(
+    repo, monkeypatch, eventually, staged, external
+):
+    monkeypatch.setenv("GIT_INDEX_FILE", str(repo.root / ".git/index"))
+    repo.write("README.md", "already dirty\n")
+    repo.write("selected.txt", "target\n")
+    if staged:
+        repo.git("add", "--", "selected.txt")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await eventually(lambda: app.files_panel.selected_item and not app.workers)
+        selected = next(f for f in app.snapshot.files if f.path == "selected.txt")
+        original = app.git.run
+        ran = False
+        limits = []
+
+        async def external_writer(*args, **kwargs):
+            nonlocal ran
+            if args == ("ls-files", "-v", "--stage", "--resolve-undo", "-z"):
+                limits.append(kwargs["max_output_bytes"])
+            result = await original(*args, **kwargs)
+            if args[0] in ("add", "reset") and args[-1] == ":(literal)selected.txt":
+                ran = True
+                if external == "stage":
+                    repo.git("add", "--", "README.md")
+                elif external == "flag":
+                    repo.git("update-index", "--assume-unchanged", "README.md")
+            return result
+
+        monkeypatch.setattr(app.git, "run", external_writer)
+        assert await app.toggle_stage(selected, staged_view=staged).wait()
+        assert ran
+        listing = repo.git("ls-files", "-v", "--stage", "-z")
+        assert ("selected.txt" in listing) == (not staged)
+        await app.undo().wait()
+        current = repo.git("ls-files", "-v", "--stage", "-z")
+        if external == "none":
+            assert ("selected.txt" in current) == staged
+            await app.redo().wait()
+            assert repo.git("ls-files", "-v", "--stage", "-z") == listing
+            # Seals and subsequent verification must switch from logical
+            # entries to exact index bytes at the same listing size.
+            assert len(limits) >= 4
+            assert len(set(limits)) == 1
+        else:
+            assert current == listing
+            assert not app._redo_stack
+        assert (repo.root / "README.md").read_bytes() == b"already dirty\n"
+        assert (repo.root / "selected.txt").read_bytes() == b"target\n"
+
+
+@pytest.mark.parametrize("operation", ["marked", "all", "unstage-all", "hunk"])
+async def test_fallback_index_scope_accepts_reviewed_paths(
+    repo, monkeypatch, eventually, operation
+):
+    monkeypatch.setenv("GIT_INDEX_FILE", str(repo.root / ".git/index"))
+    for name in ("README.md", "a [literal]", "odd path"):
+        repo.write(name, "edited\n")
+    if operation == "unstage-all":
+        repo.git("add", "-A")
+    before = repo.git("ls-files", "-v", "--stage", "-z")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test() as pilot:
+        await eventually(lambda: app.files_panel.selected_item and not app.workers)
+        if operation == "marked":
+            await app.change_index(app.snapshot.unstaged_files, staged=False).wait()
+        elif operation == "hunk":
+            assert app.files_panel.selected_item.entry.path == "README.md"
+            await pilot.press("enter", "space")
+            await eventually(lambda: app.snapshot.staged_files and not app.workers)
+        else:
+            await app.toggle_stage_all().wait()
+        after = repo.git("ls-files", "-v", "--stage", "-z")
+        assert before != after
+        await app.undo().wait()
+        assert repo.git("ls-files", "-v", "--stage", "-z") == before
+        await app.redo().wait()
+        assert repo.git("ls-files", "-v", "--stage", "-z") == after
+
+
+async def test_fallback_undo_accepts_both_names_of_a_staged_rename(repo, monkeypatch, eventually):
+    monkeypatch.setenv("GIT_INDEX_FILE", str(repo.root / ".git/index"))
+    repo.git("mv", "README.md", "renamed file")
+    before = repo.git("ls-files", "-v", "--stage", "-z")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await eventually(lambda: app.snapshot.staged_files and not app.workers)
+        entry = app.snapshot.staged_files[0]
+        assert entry.orig_path == "README.md"
+        assert await app.toggle_stage(entry, staged_view=True).wait()
+        assert not repo.git("diff", "--cached")
+        await app.undo().wait()
+        assert repo.git("ls-files", "-v", "--stage", "-z") == before
+
+
+def test_fallback_index_scope_compares_whole_paths_and_conflict_stages():
+    from lazysnake.git.runner import GitError
+    from lazysnake.git.snapshot import IndexScope
+
+    name = "a\tb\nc"
+    scope = IndexScope(frozenset((name,)))
+    other = "M 100644 " + "1" * 40 + " 3\t" + name + ".bak\0"
+    scope.observe("H 100644 " + "2" * 40 + " 0\t" + name + "\0" + other)
+    scope.observe(other)
+    assert scope.unchanged
+    scope.observe(other.replace(" 3\t", " 2\t"))
+    assert not scope.unchanged
+    for invalid in ("missing tab\0", "missing\tterminator", "file\t\0"):
+        with pytest.raises(GitError, match="Incomplete index entry"):
+            scope.observe(invalid)
+
+
+@pytest.mark.parametrize("truncate_at", [1, 2])
+async def test_truncated_fallback_scope_fails_closed(repo, eventually, monkeypatch, truncate_at):
+    monkeypatch.setenv("GIT_INDEX_FILE", str(repo.root / ".git/index"))
+    repo.write("README.md", "selected change\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await eventually(lambda: app.files_panel.selected_item and not app.workers)
+        original = app.git.run
+        checks = 0
+
+        async def truncate(*args, **kwargs):
+            nonlocal checks
+            result = await original(*args, **kwargs)
+            if args == ("ls-files", "-v", "--stage", "--resolve-undo", "-z"):
+                checks += 1
+                if checks == truncate_at:
+                    return result[0], True
+            return result
+
+        monkeypatch.setattr(app.git, "run", truncate)
+        await app.toggle_stage_all().wait()
+        assert checks == truncate_at
+        expected = "initial\n" if truncate_at == 1 else "selected change\n"
+        assert repo.git("show", ":README.md") == expected
+        if truncate_at == 1:
+            assert not app._undo_stack
+        else:
+            assert app._undo_stack[-1].expected is None
+            await app.undo().wait()
+            assert repo.git("show", ":README.md") == expected
+        assert (repo.root / "README.md").read_bytes() == b"selected change\n"
