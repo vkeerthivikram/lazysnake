@@ -9,8 +9,26 @@ from lazysnake.ui.custom_patch import PatchLines, PatchReview
 from lazysnake.ui.modals import ConfirmScreen
 
 
+async def _confirm_patch(app, pilot, eventually, monkeypatch):
+    # An action's forced refresh may supersede an unrelated poll. Wait for
+    # the submitted action itself, even if it finishes during pilot.press().
+    apply_patch = app.apply_custom_patch
+    submitted = []
+
+    def track(*args, **kwargs):
+        worker = apply_patch(*args, **kwargs)
+        submitted.append(worker)
+        return worker
+
+    monkeypatch.setattr(app, "apply_custom_patch", track)
+    await pilot.press("y")
+    await eventually(lambda: submitted)
+    (worker,) = submitted
+    await worker.wait()
+
+
 @pytest.mark.parametrize("stale", [True, False])
-async def test_review_reverse_one_historical_line(repo, eventually, stale):
+async def test_review_reverse_one_historical_line(repo, eventually, monkeypatch, stale):
     path = repo.write("README.md", "initial\nnew\n")
     repo.commit_all("added one")
     app = LazysnakeApp(Git(repo.root))
@@ -31,8 +49,7 @@ async def test_review_reverse_one_historical_line(repo, eventually, stale):
         await eventually(lambda: isinstance(app.screen, ConfirmScreen))
         if stale:
             repo.write("README.md", "initial\nnew\nlater\n")
-        await pilot.press("y")
-        await app.workers.wait_for_complete()
+        await _confirm_patch(app, pilot, eventually, monkeypatch)
         assert repo.git("show", ":README.md") == "initial\nnew\n"
         if stale:
             assert path.read_bytes() == b"initial\nnew\nlater\n"
@@ -43,7 +60,7 @@ async def test_review_reverse_one_historical_line(repo, eventually, stale):
             assert path.read_bytes() == b"initial\nnew\n"
 
 
-async def test_save_multiple_paths_reapply_only_selected_hunks(repo, eventually):
+async def test_save_multiple_paths_reapply_only_selected_hunks(repo, eventually, monkeypatch):
     data = "same\n" * 20
     for name in ["a", "b"]:
         repo.write(name, data)
@@ -71,8 +88,9 @@ async def test_save_multiple_paths_reapply_only_selected_hunks(repo, eventually)
         await eventually(lambda: isinstance(app.screen, PatchReview))
         assert app.screen.patch.paths == ("a", "b")
         assert "+last" not in app.screen.patch.text
-        await pilot.press("a", "y")
-        await app.workers.wait_for_complete()
+        await pilot.press("a")
+        await eventually(lambda: isinstance(app.screen, ConfirmScreen))
+        await _confirm_patch(app, pilot, eventually, monkeypatch)
         for name in ["a", "b"]:
             assert (repo.root / name).read_text() == "first\n" + data
             assert repo.git("show", ":" + name) == data
