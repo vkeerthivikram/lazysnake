@@ -78,9 +78,25 @@ class Snapshot:
     worktree_bytes: bytes = b""
     expected: tuple[object, ...] | None = field(default=None, repr=False, compare=False)
 
+    def non_index_key(self) -> tuple[object, ...]:
+        """Everything a full restore can affect outside the index."""
+        return (
+            self.head,
+            self.head_ref,
+            self.worktree_tree,
+            self.worktree_bytes,
+            tuple(self.stashes),
+            tuple(sorted(self.refs.items())),
+            tuple(sorted(self.git_state.items())),
+        )
+
     def restore_key(self) -> tuple[object, ...]:
         """Compare repository content, excluding action metadata and the snapshot chain."""
-        return self.content_key[:-2]
+        return (
+            *self.non_index_key(),
+            self.index_tree,
+            self.index_data if self.index_tree is None else self.index_entries,
+        )
 
     async def verify_current(self, git: Git, current: Snapshot) -> None:
         if self.expected is None or current.restore_key() != self.expected:
@@ -102,19 +118,7 @@ class Snapshot:
         stashes). Computed from values ``capture`` already has — no extra
         git invocation at compare time.
         """
-        return (
-            self.head,
-            self.head_ref,
-            self.index_tree,
-            self.index_data if self.index_tree is None else self.index_entries,
-            self.worktree_tree,
-            self.worktree_bytes,
-            tuple(self.stashes),
-            tuple(sorted(self.refs.items())),
-            tuple(sorted(self.git_state.items())),
-            self.remove_paths,
-            self.move,
-        )
+        return (*self.restore_key(), self.remove_paths, self.move)
 
 
 async def _worktree_bytes(git: Git, env: dict[str, str]) -> bytes:

@@ -285,3 +285,117 @@ async def test_external_index_replacement_during_head_check_is_preserved(
         assert repo.git("show", ":other") == "outside edit\n"
         assert not app._undo_stack
         assert not list(index.parent.glob("index.lock*"))
+
+
+async def test_fallback_cancel_during_head_verification_preserves_redo(
+    repo, monkeypatch, eventually
+):
+    from lazysnake.config import Config
+
+    repo.write("README.md", "stage me\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=90))
+    async with app.run_test():
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        await app.toggle_stage_all().wait()
+        await app.undo().wait()
+        assert app._redo_stack and not app._undo_stack
+        before = app._redo_stack.copy()
+        verify = asyncio.Event()
+
+        async def pause(*args, **kwargs):
+            verify.set()
+            await asyncio.Event().wait()
+
+        with monkeypatch.context() as guard:
+            guard.setenv("GIT_INDEX_FILE", str(repo.root / ".git/index"))
+            guard.setattr("lazysnake.ui.app.verify_index_head", pause)
+            task = asyncio.create_task(app.run_git("add", "-A", index_only=True))
+            try:
+                await asyncio.wait_for(verify.wait(), timeout=15)
+            finally:
+                task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await task
+        assert not app._undo_stack
+        assert app._redo_stack == before
+        assert repo.git("show", ":README.md") == "initial\n"
+        await app.redo().wait()
+        assert repo.git("show", ":README.md") == "stage me\n"
+
+
+async def test_staging_with_ambiguous_head_name(repo, eventually):
+    from lazysnake.config import Config
+
+    tip = repo.git("rev-parse", "HEAD").strip()
+    repo.git("update-ref", "refs/tags/HEAD", tip)
+    repo.write("README.md", "edit\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=90))
+    async with app.run_test():
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        await app.toggle_stage_all().wait()
+        assert repo.git("show", ":README.md") == "edit\n"
+        await app.undo().wait()
+        assert repo.git("show", ":README.md") == "initial\n"
+
+
+async def test_fallback_index_undo_preserves_edit_during_seal(repo, monkeypatch, eventually):
+    from lazysnake.config import Config
+
+    monkeypatch.setenv("GIT_INDEX_FILE", str(repo.root / ".git/index"))
+    repo.write("selected.txt", "target\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=90))
+    async with app.run_test():
+        await eventually(lambda: app.files_panel.selected_item and not app.workers)
+        target = app.files_panel.selected_item.entry
+        assert target.path == "selected.txt"
+        original = app.git.run
+        edited = False
+
+        async def concurrent_save(*args, **kwargs):
+            nonlocal edited
+            result = await original(*args, **kwargs)
+            if args == ("add", "--", ":(literal)selected.txt"):
+                assert repo.git("show", ":selected.txt") == "target\n"
+                repo.write("README.md", "user saved after index write\n")
+                edited = True
+            return result
+
+        monkeypatch.setattr(app.git, "run", concurrent_save)
+        assert await app.toggle_stage(target, staged_view=False).wait()
+        assert edited
+        assert repo.git("show", ":README.md") == "initial\n"
+        await app.undo().wait()
+        assert (repo.root / "README.md").read_bytes() == b"user saved after index write\n"
+
+
+@pytest.mark.parametrize("concurrent_ref", [False, True])
+async def test_fallback_index_seal_only_allows_index_changes(
+    repo, monkeypatch, eventually, concurrent_ref
+):
+    monkeypatch.setenv("GIT_INDEX_FILE", str(repo.root / ".git/index"))
+    repo.write("README.md", "stage this\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        original = app.git.run
+
+        async def stage_and_tag(*args, **kwargs):
+            result = await original(*args, **kwargs)
+            if concurrent_ref and args == ("add", "-A"):
+                repo.git("tag", "created-after-staging")
+            return result
+
+        monkeypatch.setattr(app.git, "run", stage_and_tag)
+        await app.toggle_stage_all().wait()
+        assert repo.git("show", ":README.md") == "stage this\n"
+        assert isinstance(app._undo_stack[-1], Snapshot)
+        await app.undo().wait()
+        assert (repo.root / "README.md").read_bytes() == b"stage this\n"
+        if concurrent_ref:
+            assert repo.git("tag").strip() == "created-after-staging"
+            assert repo.git("show", ":README.md") == "stage this\n"
+            assert not app._redo_stack
+        else:
+            assert repo.git("show", ":README.md") == "initial\n"
+            await app.redo().wait()
+            assert repo.git("show", ":README.md") == "stage this\n"

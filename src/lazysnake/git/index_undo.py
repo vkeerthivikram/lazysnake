@@ -129,24 +129,28 @@ async def verify_index_head(git: Git, branch: str, oid: str | None) -> None:
         # Read both the object and the full symbolic name without scanning
         # the index. The trailing -- disambiguates a file named HEAD.
         head = await git.run("rev-parse", "HEAD", "--symbolic-full-name", "HEAD", "--")
-        if head.replace("\r\n", "\n") == f"{oid}\nrefs/heads/{branch}\n--\n":
+        head = head.replace("\r\n", "\n")
+        if head == f"{oid}\nrefs/heads/{branch}\n--\n":
             return
-    else:
-        # Detached HEAD has no branch ref. An unborn one has no object.
-        # Ask for the same porcelain identity used to review these states.
-        records = await git.run(
-            "status",
-            "--porcelain=v2",
-            "-z",
-            "--branch",
-            "--no-ahead-behind",
-            "-uno",
-            "--",
-            ":(exclude,glob)**",
-        )
-        status = parse_status(records)
-        if branch and (status.branch, status.oid) == (branch, oid):
-            return
+        # A second ref named HEAD can make Git omit the symbolic name
+        # despite a successful exit. Never accept just a matching object.
+        if head != f"{oid}\n--\n":
+            raise _error("HEAD changed. Keeping current staged changes.")
+    # Resolve ambiguous, detached and unborn identities through the same
+    # porcelain fields used for review.
+    records = await git.run(
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--branch",
+        "--no-ahead-behind",
+        "-uno",
+        "--",
+        ":(exclude,glob)**",
+    )
+    status = parse_status(records)
+    if branch and (status.branch, status.oid) == (branch, oid):
+        return
     raise _error("HEAD changed. Keeping current staged changes.")
 
 

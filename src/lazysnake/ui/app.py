@@ -589,6 +589,7 @@ class LazysnakeApp(
         elif ref_change:
             display = f"update {ref_change.local.ref} to {ref_change.target.sha}"
         reviewed = self.snapshot
+        fallback_index = False
         try:
             async with self._git_lock:
                 if ref_change:
@@ -620,6 +621,7 @@ class LazysnakeApp(
                         return output
                     # Nonstandard indexes use a full checkpoint and a real
                     # index write. Recheck HEAD just before that write.
+                    fallback_index = True
                     check_selection = prepare
 
                     async def check_index() -> None:
@@ -664,9 +666,10 @@ class LazysnakeApp(
                     try:
                         await prepare()
                     except asyncio.CancelledError:
-                        # A patch's validation is read-only. Never register
-                        # deletion of its proposed additions on cancellation.
-                        if remove_paths and stacks is not None:
+                        # These checks only read the proposed patch or
+                        # staging selection. Other prepare callbacks can
+                        # install files and need their recovery checkpoint.
+                        if (remove_paths or fallback_index) and stacks is not None:
                             self._undo_stack[:], self._redo_stack[:] = stacks
                         raise
                     except GitError:
@@ -693,7 +696,9 @@ class LazysnakeApp(
                         out: str = await self.git.run(*args, **kwargs)
                     finally:
                         if checkpoint_target:
-                            await self._seal_checkpoint(checkpoint_target)
+                            await self._seal_checkpoint(
+                                checkpoint_target, index_only=fallback_index
+                            )
                     if move_snapshot:
                         move_snapshot.move = finish_move
                 except GitError:
@@ -716,7 +721,7 @@ class LazysnakeApp(
         await last.verify_current(self.git, await capture(self.git, self._last_snapshot_commit))
         return last
 
-    async def _seal_checkpoint(self, target: Snapshot) -> None:
+    async def _seal_checkpoint(self, target: Snapshot, *, index_only: bool = False) -> None:
         """Bind full undo to the observed post-action state while holding the writer lock."""
         target.expected = None
         try:
@@ -727,6 +732,14 @@ class LazysnakeApp(
             )
             return
         self._last_snapshot_commit = after.worktree_commit
+        # A full snapshot can also restore files and refs. Staging owns
+        # none of those changes, even if they arrived during the write.
+        if index_only and after.non_index_key() != target.non_index_key():
+            self.notify(
+                "Other changes appeared while staging. Undo blocked to preserve them.",
+                severity="error",
+            )
+            return
         target.expected = after.restore_key()
 
     async def _checkpoint(self, *, remove_paths: tuple[str, ...] = ()) -> Snapshot:
