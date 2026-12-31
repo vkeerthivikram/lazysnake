@@ -641,31 +641,35 @@ def _read_untracked_preview(root: Path, name: str, stop: Event) -> tuple[list[st
         return ["(not a regular file)"], 1
     lines: list[str] = []
     total = 0
+    partial = False
+    prefix = ""
+
+    def retain(line: str) -> str:
+        if len(line) > MAX_UNTRACKED_LINE_CHARS:
+            return line[:MAX_UNTRACKED_LINE_CHARS] + " ... [line truncated]"
+        return line
+
+    # TextIO handles UTF-8 and universal newlines across reads. Count every
+    # row but only split the visible prefix. Keep one extra character of an
+    # unfinished line to distinguish an exact fit from a truncated line.
     with path.open("r", encoding="utf-8", errors="replace") as stream:
-        while len(lines) < MAX_RENDER_LINES and not stop.is_set():
-            first = stream.readline(MAX_UNTRACKED_LINE_CHARS + 1)
-            if not first:
-                return lines, total
-            total += 1
-            overlong = len(first) > MAX_UNTRACKED_LINE_CHARS and not first.endswith("\n")
-            ended = first.endswith("\n")
-            while not ended and not stop.is_set():
-                chunk = stream.readline(64 * 1024)
-                if not chunk:
-                    break
-                overlong = True
-                ended = chunk.endswith("\n")
-            line = first[:MAX_UNTRACKED_LINE_CHARS] if overlong else first.rstrip("\r\n")
-            if overlong:
-                line += " ... [line truncated]"
-            lines.append(line)
-        # Beyond the display budget only count universal newlines. Do not
-        # allocate a Python string for every omitted line of a large file.
-        partial = False
         while not stop.is_set():
             block = stream.read(64 * 1024)
             if not block:
                 break
-            total += block.count("\n")
             partial = not block.endswith("\n")
+            if "\n" not in block:
+                # A long line can span many blocks. Stop copying once the
+                # retained prefix already proves it needs the truncation note.
+                if len(lines) < MAX_RENDER_LINES:
+                    prefix += block[: MAX_UNTRACKED_LINE_CHARS + 1 - len(prefix)]
+                continue
+            total += block.count("\n")
+            if len(lines) < MAX_RENDER_LINES:
+                rows = block.split("\n", MAX_RENDER_LINES - len(lines))
+                rows[0] = prefix + rows[0]
+                prefix = rows.pop()[: MAX_UNTRACKED_LINE_CHARS + 1]
+                lines.extend(map(retain, rows))
+    if partial and len(lines) < MAX_RENDER_LINES:
+        lines.append(retain(prefix))
     return lines, total + int(partial)

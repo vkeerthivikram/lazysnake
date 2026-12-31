@@ -775,6 +775,53 @@ def test_untracked_line_count_beyond_retained_rows(tmp_path, tail):
     assert total == MAX_RENDER_LINES + len(tail.splitlines())
 
 
+@pytest.mark.parametrize("width", [4095, 4096, 4097, 150000])
+@pytest.mark.parametrize("tail", ["", "\r\nlast\rfinal\n"])
+def test_untracked_line_split_between_chunks(tmp_path, width, tail):
+    from threading import Event
+
+    # Universal newline decoding leaves exactly half a retained line in
+    # the first 64 KiB of text. The next read must carry its prefix.
+    path = tmp_path / "split"
+    start = "p" * (65536 - 2048 - 1)
+    body = "界" * width
+    path.write_bytes((start + "\r\n" + body + tail).encode())
+    lines, total = views_module._read_untracked_preview(tmp_path, path.name, Event())
+    notice = " ... [line truncated]"
+    expected = [start[:4096] + notice, body[:4096] + (notice if width > 4096 else "")]
+    if tail:
+        expected.extend(["last", "final"])
+    assert lines == expected
+    assert total == len(expected)
+
+
+def test_cancelled_untracked_preview_stops_before_reading_another_chunk(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+    from threading import Event
+    from types import SimpleNamespace
+
+    path = tmp_path / "cancel"
+    path.write_bytes(b"x" * (256 * 1024))
+    stop = Event()
+    open_file = type(path).open
+
+    @contextmanager
+    def observe(file, *args, **kwargs):
+        with open_file(file, *args, **kwargs) as stream:
+
+            def read(size):
+                assert 0 < size <= 64 * 1024 and not stop.is_set()
+                chunk = stream.read(size)
+                stop.set()
+                return chunk
+
+            yield SimpleNamespace(read=read)
+
+    monkeypatch.setattr(type(path), "open", observe)
+    views_module._read_untracked_preview(tmp_path, path.name, stop)
+    assert stop.is_set()
+
+
 async def test_navigation_signals_cancelled_untracked_scan(repo, eventually, monkeypatch):
     from threading import Event
 
