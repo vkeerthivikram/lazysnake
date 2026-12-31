@@ -86,6 +86,14 @@ class FileItem(_TextItem):
         self.staged_view = staged_view
         super().__init__(self._label(tree))
 
+    changed_at = 0.0
+
+    def on_click(self, event: events.Click) -> None:
+        # A click can be waiting in this row's queue when End reuses it.
+        if event.time < self.changed_at:
+            event.stop()
+            event.prevent_default()
+
     def _label(self, tree: bool) -> Text:
         entry, staged_view = self.entry, self.staged_view
         code = entry.display
@@ -110,6 +118,8 @@ class FileItem(_TextItem):
     def update_status(self, entry: FileEntry, staged: bool) -> None:
         if self.entry == entry and self.staged_view == staged:
             return
+        # Use the same clock as Textual's queued events on every platform.
+        self.changed_at = events.Event().time
         self.entry, self.staged_view = entry, staged
         self._set_text(self._label(False))
         self.refresh()
@@ -251,6 +261,19 @@ class FilesPanel(PagedList[FileRow]):
             self._page_subtitle()
             self.index = target - self.page_start
         self.call_after_refresh(self._reveal_cursor)
+
+    def on_list_item__child_clicked(self, event: ListItem._ChildClicked) -> None:
+        # The row may disappear or be reused while its click bubbles up.
+        # ListView assumes a clicked item is still in the current page.
+        item = event.item
+        end = min(self.page_size, len(self.rows) - self.page_start)
+        if (
+            item not in self.children[:end]
+            or not item.display
+            or (isinstance(item, FileItem) and event.time < item.changed_at)
+        ):
+            event.stop()
+            event.prevent_default()
 
     def _keep_unchanged_items(self, target: int) -> bool:
         """Keep file widgets for the same entry and side when the groups change."""

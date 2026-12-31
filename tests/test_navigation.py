@@ -728,3 +728,84 @@ async def test_shrinking_last_page_then_immediate_home_keeps_every_row(repo, eve
         assert len(panel.children) == panel.page_size
         assert [c.key for c in panel.children[1:]] == [(p, False) for p in paths[:7]]
         assert not repo.git("diff", "--cached")
+
+
+async def test_refresh_drops_a_queued_click_on_a_removed_file(repo, eventually):
+    from textual.events import Click
+    from textual.widgets import ListView
+
+    from lazysnake.git.status import parse_status, status_records
+
+    paths = [f"name{i}" for i in range(7)]
+    for path in paths:
+        repo.write(path, "original\n")
+    repo.commit_all("tracked files")
+    for path in paths:
+        repo.write(path, "modified\n")
+
+    git = Git(repo.root)
+    app = LazysnakeApp(git, Config(poll_seconds=60))
+    panel = app.files_panel
+    async with app.run_test(size=(125, 42)) as pilot:
+        await eventually(lambda: panel.selected_item and not app.workers)
+        target = panel.children[2]
+        assert target.key == (paths[1], False)
+        repo.write(paths[1], "original\n")
+        # A click can already be queued on the old row when a status
+        # refresh removes it. Deliver both before returning to Textual.
+        async with app._git_lock:
+            files = parse_status(await status_records(git, app.rename_similarity)).files
+            target.post_message(Click(target, 1, 0, 0, 0, 1, False, False, False))
+            with panel.prevent(ListView.Highlighted):
+                panel.set_files(files)
+
+        await eventually(
+            lambda: (
+                target not in panel.children
+                and not app.workers
+                and panel.children[2].region.y == panel.content_region.y + 2
+            )
+        )
+        assert panel.selected_key() == panel.selected_item.key == (paths[0], False)
+        assert await pilot.click(panel.children[2])
+        await eventually(lambda: panel.selected_key() == (paths[2], False) and not app.workers)
+        assert panel.selected_item.key == (paths[2], False)
+        assert not repo.git("diff", "--cached")
+
+
+async def test_click_queued_before_end_cannot_retarget_a_recycled_file(repo, eventually):
+    from textual.events import Click
+
+    paths = [f"name{i}" for i in range(7)]
+    for path in paths:
+        repo.write(path, "original\n")
+    repo.commit_all("tracked files")
+    for path in paths:
+        repo.write(path, "modified\n")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    panel = app.files_panel
+    panel.page_size = 4
+    async with app.run_test(size=(125, 42)) as pilot:
+        await eventually(lambda: panel.selected_item and not app.workers)
+        target = panel.children[2]
+        assert target.key == (paths[1], False)
+        target.post_message(Click(target, 1, 0, 0, 0, 1, False, False, False))
+        panel.action_last_row()
+        assert target.key == (paths[4], False)
+        assert panel.selected_key() == (paths[-1], False)
+        # Wait for End to finish moving the widgets. The same child now
+        # occupies a different screen row after the heading disappears.
+        await eventually(
+            lambda: (
+                not app.workers
+                and app.diff_view.current_fd
+                and app.diff_view.current_fd.path == paths[-1]
+                and target.region.y == panel.content_region.y + 1
+            )
+        )
+        assert panel.selected_key() == panel.selected_item.key == (paths[-1], False)
+        assert await pilot.click(target)
+        await eventually(lambda: panel.selected_key() == (paths[4], False) and not app.workers)
+        await pilot.press("space")
+        await eventually(lambda: app.snapshot.staged_files and not app.workers)
+        assert repo.git("diff", "--cached", "--name-only").splitlines() == [paths[4]]
