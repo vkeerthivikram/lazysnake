@@ -185,3 +185,54 @@ async def test_one_git_write_before_refresh_for_ordinary_tracked_files(
             assert commands[0] == command
             assert "write-tree" not in commands and "commit-tree" not in commands
             assert repo.git("show", ":README.md") == ("initial\n" if staged else "edit\n")
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+async def test_same_tip_branch_switch_blocks_staging_even_during_action(
+    repo, monkeypatch, eventually, fallback
+):
+    index = repo.root / ".git/index"
+    if fallback:
+        monkeypatch.setenv("GIT_INDEX_FILE", str(index))
+    repo.git("branch", "other")
+    repo.write("README.md", "reviewed on main\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        tip = app.snapshot.oid
+        original = repo.git("ls-files", "--stage")
+        run = app.git.run
+
+        async def change_branch(*args, **kwargs):
+            result = await run(*args, **kwargs)
+            if not fallback and args == ("add", "-A"):
+                private = Path(kwargs["env_extra"]["GIT_INDEX_FILE"])
+                assert private.read_bytes() != index.read_bytes()
+                repo.git("symbolic-ref", "HEAD", "refs/heads/other")
+            return result
+
+        monkeypatch.setattr(app.git, "run", change_branch)
+        if fallback:
+            repo.git("symbolic-ref", "HEAD", "refs/heads/other")
+        await app.toggle_stage_all().wait()
+        assert (app.snapshot.branch, app.snapshot.oid) == ("other", tip)
+        assert repo.git("ls-files", "--stage") == original
+        assert not list((repo.root / ".git").glob("index.lock*"))
+        assert not app._undo_stack
+
+
+@pytest.mark.parametrize("detached", [False, True])
+async def test_staging_without_a_current_branch_tip(repo, eventually, detached):
+    if detached:
+        repo.git("switch", "--detach")
+    else:
+        repo.git("symbolic-ref", "HEAD", "refs/heads/empty")
+    repo.write("README.md", "change\n")
+    app = LazysnakeApp(Git(repo.root))
+    async with app.run_test():
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        before = repo.git("show", ":README.md")
+        await app.toggle_stage_all().wait()
+        assert repo.git("show", ":README.md") == "change\n"
+        await app.undo().wait()
+        assert repo.git("show", ":README.md") == before

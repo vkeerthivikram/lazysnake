@@ -27,7 +27,14 @@ from textual.worker import Worker, WorkerCancelled, WorkerState
 from lazysnake.config import Config, CustomCommand, load_config
 from lazysnake.git.branch import FORMAT as BRANCH_FORMAT
 from lazysnake.git.branch import Branch, parse_branches
-from lazysnake.git.index_undo import IndexChange, Stamp, change_index, file_id, is_index_command
+from lazysnake.git.index_undo import (
+    IndexChange,
+    Stamp,
+    change_index,
+    file_id,
+    is_index_command,
+    verify_index_head,
+)
 from lazysnake.git.log import GRAPH_FORMAT, Commit, GraphCommit, parse_log_graph
 from lazysnake.git.merge import bisect_in_progress
 from lazysnake.git.models import RepoSnapshot
@@ -572,6 +579,7 @@ class LazysnakeApp(
             display = f"rename stash@{{{ref_change.index}}}"
         elif ref_change:
             display = f"update {ref_change.local.ref} to {ref_change.target.sha}"
+        reviewed = self.snapshot
         try:
             async with self._git_lock:
                 if ref_change:
@@ -591,7 +599,7 @@ class LazysnakeApp(
                     and is_index_command(args)
                 ):
                     result = await change_index(
-                        self.git, self.snapshot, args, prepare=prepare, data=kwargs.get("input")
+                        self.git, reviewed, args, prepare=prepare, data=kwargs.get("input")
                     )
                     if result is not None:
                         output, change = result
@@ -601,6 +609,16 @@ class LazysnakeApp(
                             self._redo_stack.clear()
                         self.command_log.write_command(display, ok=True)
                         return output
+                    # Nonstandard indexes use a full checkpoint and a real
+                    # index write. Recheck HEAD just before that write.
+                    check_selection = prepare
+
+                    async def check_index() -> None:
+                        if check_selection is not None:
+                            await check_selection()
+                        await verify_index_head(self.git, reviewed.branch, reviewed.oid)
+
+                    prepare = check_index
                 # A rejected selection must not clear redo or create a
                 # phantom undo. Keep the private snapshot chain intact.
                 stacks = (
@@ -763,7 +781,7 @@ class LazysnakeApp(
             hint = conflict_hint() if callable(conflict_hint) else conflict_hint
             if hint:
                 self.notify(hint, timeout=10)
-            if refresh_on_error:
+            if refresh_on_error or index_only:
                 await self._refreshed()
             return False
         if success is not None:

@@ -123,6 +123,25 @@ def _locked_index(index: Path) -> Iterator[_Pending]:
         raise _error(str(err)) from err
 
 
+async def verify_index_head(git: Git, branch: str, oid: str | None) -> None:
+    """A ref-only update can change the base without ever touching index.lock."""
+    # Ask Git for the same identity as the review, including detached and
+    # unborn HEAD. Exclude every path and skip walking upstream history.
+    records = await git.run(
+        "status",
+        "--porcelain=v2",
+        "-z",
+        "--branch",
+        "--no-ahead-behind",
+        "-uno",
+        "--",
+        ":(exclude,glob)**",
+    )
+    status = parse_status(records)
+    if not branch or (status.branch, status.oid) != (branch, oid):
+        raise _error("HEAD changed. Keeping current staged changes.")
+
+
 @dataclass(frozen=True, slots=True)
 class IndexChange:
     index: Path
@@ -148,11 +167,7 @@ class IndexChange:
                     raise _error(
                         "Index changed outside the action. Keeping current staged changes."
                     )
-            status = parse_status(
-                await git.run("status", "--porcelain=v2", "-z", "--branch", "-uno")
-            )
-            if (status.branch, status.oid) != (self.branch, self.oid):
-                raise _error("HEAD changed. Keeping current staged changes.")
+            await verify_index_head(git, self.branch, self.oid)
             lock.write_bytes(target)
             # Preserve Git's racy-clean safeguard for edits in the same clock tick.
             os.utime(lock, ns=(mtime, mtime))
@@ -191,6 +206,9 @@ async def change_index(
         if prepare is not None:
             await prepare()
         out = await git.run(*args, input=data, env_extra={"GIT_INDEX_FILE": str(lock)})
+        # Validate after the private write, before the final stamp check.
+        # There must be no more awaits through publication and undo recording.
+        await verify_index_head(git, state.branch, state.oid)
         if stamp != file_id(index):
             raise _error("Index changed during staging.")
         after = lock.read_bytes()

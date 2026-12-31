@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from lazysnake.config import Config
 from lazysnake.git.runner import Git
 from lazysnake.ui.actions import views
 from lazysnake.ui.app import LazysnakeApp
@@ -82,6 +83,44 @@ async def test_unstage_does_not_expand_into_index_only_children(repo, batch):
         else:
             await app.toggle_stage(removed, staged_view=True).wait()
         assert repo.git("ls-files", "--stage") == before
+
+
+@pytest.mark.parametrize("staged", [False, True])
+@pytest.mark.parametrize("move", ["branch", "tip"])
+@pytest.mark.parametrize("batch", [False, True])
+async def test_selected_paths_recheck_descendants_after_head_change(
+    repo, eventually, staged, move, batch
+):
+    repo.git("switch", "-c", "folder-tip")
+    (repo.root / "README.md").unlink()
+    repo.write("README.md/child", "outside the selection\n")
+    repo.commit_all("directory instead of file")
+    folder_tip = repo.git("rev-parse", "HEAD").strip()
+    repo.git("switch", "main")
+    repo.write("README.md", "edited\n")
+    if staged:
+        repo.git("add", "README.md")
+    app = LazysnakeApp(Git(repo.root), Config(poll_seconds=60))
+    async with app.run_test():
+        await eventually(lambda: app.diff_view.current_fd and not app.workers)
+        entries = app.snapshot.staged_files if staged else app.snapshot.unstaged_files
+        assert len(entries) == 1 and entries[0].display == ("M " if staged else " M")
+        # Externally moving HEAD can introduce paths under a reviewed file
+        # even though neither its contents nor the index have changed.
+        index = repo.root / ".git/index"
+        before = index.read_bytes()
+        if move == "branch":
+            repo.git("symbolic-ref", "HEAD", "refs/heads/folder-tip")
+        else:
+            repo.git("update-ref", "refs/heads/main", folder_tip)
+        assert index.read_bytes() == before
+        if batch:
+            await app.change_index(entries, staged=staged).wait()
+        else:
+            assert not await app.toggle_stage(entries[0], staged_view=staged).wait()
+        assert index.read_bytes() == before
+        assert not app._undo_stack
+        assert app.snapshot.oid == folder_tip
 
 
 async def test_discard_rechecks_file_type_after_confirmation(repo, eventually):
