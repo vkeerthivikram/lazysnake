@@ -14,7 +14,7 @@ import asyncio
 import os
 from collections.abc import Awaitable, Callable
 from functools import partial
-from importlib.resources import files
+from pkgutil import get_data
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from textual import events, work
@@ -86,6 +86,15 @@ REFRESH_REFS_SECONDS = 30.0
 CUSTOM_COMMAND_TIMEOUT = 300.0  # user commands can be slow (builds, tests)
 
 
+def _read_theme() -> str:
+    # Use the package loader's existing zip index. Opening the whole archive
+    # again just to locate the stylesheet delays the first usable frame.
+    data = get_data("lazysnake.ui", "theme.tcss")
+    if data is None:
+        raise FileNotFoundError("lazysnake/ui/theme.tcss")
+    return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+
+
 @bind("global", DEFAULT_KEYMAP)
 class LazysnakeApp(
     ApplicationActions,
@@ -106,7 +115,7 @@ class LazysnakeApp(
 ):
     """lazygit-style git client."""
 
-    CSS = files("lazysnake.ui").joinpath("theme.tcss").read_text(encoding="utf-8")
+    CSS = _read_theme()
     TITLE = "lazysnake"
 
     ACTIONS: ClassVar[list[tuple[str, str, str]]] = [

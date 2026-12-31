@@ -29,6 +29,8 @@ async def check(directory: Path) -> None:
             assert code[8:16] == importlib.util.source_hash(bundle.read(name))
         module = sys.modules[LazysnakeApp.__module__]
         assert module.__file__ == str(archive / (name + "c" if native else name))
+        theme = bundle.read("lazysnake/ui/theme.tcss").decode("utf-8")
+        assert theme and LazysnakeApp.CSS.splitlines() == theme.splitlines()
         print("Loaded matching bytecode." if native else "Loaded portable source.")
 
     repo = directory / "test repo"
