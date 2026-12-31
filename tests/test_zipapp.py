@@ -48,3 +48,38 @@ def test_portable_archive_precompiles_without_packaging_existing_caches(tmp_path
                 data = b"BAD!" + data[4:]
             other.writestr(name, data)
     assert launch(foreign) == "42 py"
+
+
+def test_optional_archive_cache_imports_its_source_and_resources(tmp_path):
+    build = runpy.run_path(str(Path(__file__).parents[1] / "scripts" / "build_zipapp.py"))
+    package = build["package"]
+    # Exercise the extra cache and launcher with the CI job's one compiler.
+    tag = sys.implementation.cache_tag
+    site = tmp_path / "portable app"
+    module = site / "lazysnake"
+    module.mkdir(parents=True)
+    (site / "__main__.py").write_text(
+        "import lazysnake, pkgutil\n"
+        "print(lazysnake.__file__)\n"
+        "print(pkgutil.get_data('lazysnake', 'theme.tcss').decode(), lazysnake.answer)\n",
+        newline="\n",
+    )
+    source = b"from .example import answer\n"
+    (module / "__init__.py").write_bytes(source)
+    (module / "example.py").write_bytes(b"answer = 42\n")
+    (module / "orphan.pyc").write_bytes(b"old")
+    (module / "theme.tcss").write_bytes(b"resource")
+    archive = tmp_path / "multiple caches.pyz"
+    package(site, archive, compilers={tag: sys.executable})
+    prefix = f"_cache/{tag}/lazysnake"
+    output = subprocess.check_output([sys.executable, "-IS", str(archive)], text=True)
+    assert output.splitlines() == [str(archive / prefix / "__init__.pyc"), "resource 42"]
+    with zipfile.ZipFile(archive) as bundle:
+        assert bundle.read(f"{prefix}/__init__.py") == source
+        assert bundle.read("lazysnake/__init__.py") == source
+        code = bundle.read(f"{prefix}/__init__.pyc")
+        assert code[:4] == importlib.util.MAGIC_NUMBER
+        assert code[4:8] == bytes([3, 0, 0, 0])
+        assert code[8:16] == importlib.util.source_hash(source)
+        assert str(site).encode() not in code
+        assert not any(name.endswith("orphan.pyc") for name in bundle.namelist())

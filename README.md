@@ -41,6 +41,14 @@ run. For example, use `uv run --locked --python 3.12 python scripts/build_zipapp
 for Python 3.12. Other supported versions can still run the archive using
 its bundled source. See the [startup measurements](docs/parity.md#python-versions-and-the-portable-archive).
 
+To share one precompiled archive across CPython 3.11–3.14, install all four
+interpreters on the build machine and run
+`uv run --locked python scripts/build_zipapp.py --all-pythons`. The command
+writes the same `dist/lazysnake.pyz`, with startup bytecode for each version.
+It looks for the additional interpreters locally. This build is about 23 MB,
+compared with 11 MB for a default build on 3.14. The machines running the
+archive still need only their own Python version and Git.
+
 ## First commit
 
 1. Press `1` for Files. Move with `j` and `k` or the arrow keys. Press

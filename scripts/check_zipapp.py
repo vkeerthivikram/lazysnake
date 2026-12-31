@@ -15,13 +15,20 @@ async def check(directory: Path) -> None:
     shutil.copyfile(Path(__file__).resolve().parents[1] / "dist" / "lazysnake.pyz", archive)
     sys.path.insert(0, str(archive))
 
+    prefix = "_cache/" + sys.implementation.cache_tag + "/"
+    with zipfile.ZipFile(archive) as bundle:
+        if prefix + "lazysnake/ui/app.pyc" in bundle.namelist():
+            sys.path.insert(0, str(archive / prefix))
+        else:
+            prefix = ""
+
     from lazysnake.git.runner import Git
     from lazysnake.rebase import rebase_with_ops
     from lazysnake.ui.app import LazysnakeApp
     from lazysnake.ui.modals import ConfirmScreen
 
     with zipfile.ZipFile(archive) as bundle:
-        name = "lazysnake/ui/app.py"
+        name = prefix + "lazysnake/ui/app.py"
         assert name in bundle.namelist()
         code = bundle.read(name + "c")
         native = code[:4] == importlib.util.MAGIC_NUMBER
@@ -29,7 +36,7 @@ async def check(directory: Path) -> None:
             assert code[8:16] == importlib.util.source_hash(bundle.read(name))
         module = sys.modules[LazysnakeApp.__module__]
         assert module.__file__ == str(archive / (name + "c" if native else name))
-        theme = bundle.read("lazysnake/ui/theme.tcss").decode("utf-8")
+        theme = bundle.read(prefix + "lazysnake/ui/theme.tcss").decode("utf-8")
         assert theme and LazysnakeApp.CSS.splitlines() == theme.splitlines()
         print("Loaded matching bytecode." if native else "Loaded portable source.")
 
