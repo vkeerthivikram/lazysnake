@@ -153,8 +153,9 @@ async def test_edit_during_checkpoint_blocks_staging_the_old_search_result(
     app = LazysnakeApp(Git(repo.root))
     checkpoint = app._checkpoint
 
-    async def edit_after_snapshot():
-        snapshot = await checkpoint()
+    async def edit_after_snapshot(*, index_scope):
+        assert index_scope.paths == {"f"}
+        snapshot = await checkpoint(index_scope=index_scope)
         repo.write("f", "changed by editor\n")
         return snapshot
 
