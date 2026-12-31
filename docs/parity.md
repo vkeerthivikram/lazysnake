@@ -514,6 +514,12 @@ with the same Git executable.
   `--untracked-tabs` for a large preview. For the two larger repository
   scenarios pass `--commits 5000 --extra-files 1000` with and without
   `--navigation`. These flags apply to the terminal comparison.
+  Use `--immediate --reps 1` to send the first key as soon as the changed
+  line arrives. The `ready-*` readings run from launch through the result
+  of that key. Subsequent keys use the usual settling interval.
+  Use `--dirty-files 80` for one Space among 80 edited tracked files.
+  Compare index publication with the arrival of the next file's changed
+  line. This second check requires the actual preview content.
 - [Headless](../scripts/benchmark_actions.py) measures LazySnake after imports.
   Staging and forced refresh timings include the subsequent Textual paint.
   Use these to investigate UI latency separately from the terminal results.
@@ -522,6 +528,558 @@ with the same Git executable.
 
 These checks leave other workflows, repository sizes, operating systems and
 latency under sustained input to be measured separately.
+
+### December 31, 2026 performance and verification
+
+**Full performance parity remains open.** In the standard comparison,
+0 of 31 median endpoints matched LazyGit for either build. Both reached
+90% of its speed on one endpoint, the next 100,000-line tabbed preview.
+The biggest gaps were launch and crossing a list page during a burst.
+The pinned inventory still covers 342 workflows in 23 sections, with
+342 mapped, zero limited and zero open. This inventory measures workflow
+coverage. The terminal measurements below cover a smaller set of actions.
+
+[Revision comparison](#comparing-the-two-revisions-on-the-same-host) ·
+[First input](#acting-on-the-first-visible-diff) ·
+[Busy worktrees](#time-to-the-next-edit-after-staging) ·
+[Portable builds](#a-portable-archive-with-four-bytecode-caches) ·
+[Undo safety](#which-edits-undo-can-safely-restore) ·
+[Verification](#verification-and-failures) ·
+[Roadmap](#performance-roadmap)
+
+#### Standard terminal comparison
+
+- [LazySnake 0.1.0 at 5834e8f](https://github.com/vkeerthivikram/lazysnake/commit/5834e8f47c79ed8317f2acf3c40d20658ab51fb6)
+  ran from a clean Git export and a freshly built portable archive.
+  Both used CPython 3.14.10 and locked Textual 8.2.8 on Debian 13
+  x86-64 with Git 2.56.1. The source command used `python -m lazysnake`
+  and the archive used `python -IS dist/lazysnake.pyz`.
+- [LazyGit v0.69.0](https://github.com/jesseduffield/lazygit/releases/tag/v0.69.0)
+  reported commit `2edbc5edcdf0fe93cdb046454191a621ed71dcbb`.
+  The Linux executable's SHA-256 was
+  `35348a00bc531511fcdb90648547abb1c71973f0ebdd7521e1e1e9bd53be7790`.
+- Each client ran alone in a 125×42 pseudo-terminal with a fresh disposable
+  repository, the same Git settings, synthetic edits, keystrokes and
+  completion checks. The six rounds alternated LazyGit, source, archive
+  with the reverse order. The next comparison rotates all three positions
+  plus both earlier builds. The standard fixtures use 500 commits, or
+  5,000 commits and 1,002 tracked files for the two big cases.
+- Each client made six starts per scenario and 18 observations per action.
+  The walk used 60 steps each way and each burst was a single write of
+  70 keys, six times per direction. All 162 sessions exited 0 on the first
+  attempt. All 1,530 readings were retained. Checks covered the ordering,
+  reported medians, repository contents, status and index locks.
+- Startup ends at the first changed line in terminal output. Stage and
+  unstage end at index publication. Their `-status` rows end at the matching
+  label, which can arrive before a full repaint. Navigation ends at the
+  changed line in the destination preview. The usual settling period
+  precedes each input here.
+- Tables give **median / nearest-rank p90 in milliseconds**. With six
+  observations p90 is the maximum. Ratios divide LazySnake latency by
+  LazyGit latency in the same comparison. Lower is faster. A median at
+  or below 1.00× matches LazyGit. A ratio of 1.11× is about 90% speed.
+  The standard table uses the command's medians rounded to 0.1 ms.
+
+| Scenario and endpoint | LazyGit | Source | Archive | Source ratio | Archive ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| index startup | 213.7 / 275.1 | 1119.9 / 1186.1 | 1297.8 / 1413.5 | 5.24× | 6.07× |
+| index stage | 8.9 / 16.5 | 17.5 / 22.9 | 19.0 / 26.3 | 1.97× | 2.13× |
+| index unstage | 11.5 / 30.8 | 18.3 / 29.8 | 20.9 / 27.2 | 1.59× | 1.82× |
+| index stage-status | 12.6 / 25.6 | 43.2 / 64.6 | 52.4 / 104.7 | 3.43× | 4.16× |
+| index unstage-status | 17.1 / 49.2 | 48.7 / 66.8 | 56.7 / 96.0 | 2.85× | 3.32× |
+| navigation startup | 205.8 / 344.2 | 1043.4 / 1421.7 | 1365.2 / 1711.8 | 5.07× | 6.63× |
+| navigation next | 14.2 / 44.9 | 23.5 / 56.9 | 22.6 / 39.9 | 1.65× | 1.59× |
+| navigation previous | 12.0 / 32.0 | 22.3 / 62.5 | 20.3 / 38.1 | 1.86× | 1.69× |
+| long startup | 170.1 / 203.6 | 1020.5 / 1098.5 | 1123.3 / 1255.3 | 6.00× | 6.60× |
+| long next | 12.7 / 17.8 | 28.4 / 49.8 | 30.6 / 50.5 | 2.24× | 2.41× |
+| long previous | 11.5 / 30.9 | 22.2 / 42.2 | 23.3 / 43.3 | 1.93× | 2.03× |
+| big startup | 219.9 / 323.9 | 1166.1 / 1292.5 | 1322.2 / 1469.3 | 5.30× | 6.01× |
+| big stage | 11.6 / 27.6 | 28.5 / 57.8 | 27.4 / 48.7 | 2.46× | 2.36× |
+| big unstage | 11.8 / 31.8 | 28.0 / 45.1 | 25.6 / 38.5 | 2.37× | 2.17× |
+| big stage-status | 17.3 / 34.5 | 60.8 / 109.9 | 58.6 / 102.6 | 3.51× | 3.39× |
+| big unstage-status | 17.1 / 37.6 | 63.5 / 95.2 | 60.0 / 77.9 | 3.71× | 3.51× |
+| big-navigation startup | 230.5 / 263.0 | 1094.9 / 1261.0 | 1224.2 / 1488.7 | 4.75× | 5.31× |
+| big-navigation next | 12.7 / 19.2 | 18.7 / 50.4 | 24.1 / 48.3 | 1.47× | 1.90× |
+| big-navigation previous | 12.1 / 18.1 | 16.0 / 35.7 | 20.0 / 29.2 | 1.32× | 1.65× |
+| walk startup | 184.2 / 241.4 | 1080.6 / 1340.5 | 1138.8 / 1267.5 | 5.87× | 6.18× |
+| walk first | 10.5 / 14.5 | 20.8 / 34.7 | 21.9 / 37.1 | 1.98× | 2.09× |
+| walk return | 9.7 / 16.0 | 20.9 / 34.4 | 18.9 / 43.0 | 2.15× | 1.95× |
+| burst startup | 206.6 / 242.0 | 1195.0 / 1490.8 | 1421.3 / 1923.7 | 5.78× | 6.88× |
+| burst forward | 22.5 / 25.6 | 170.2 / 204.5 | 170.2 / 255.3 | 7.56× | 7.56× |
+| burst return | 21.8 / 27.2 | 161.3 / 206.1 | 189.1 / 241.6 | 7.40× | 8.67× |
+| untracked startup | 186.9 / 247.1 | 918.1 / 1006.8 | 1006.6 / 1114.6 | 4.91× | 5.39× |
+| untracked next | 22.9 / 41.5 | 28.7 / 43.2 | 28.9 / 40.6 | 1.25× | 1.26× |
+| untracked previous | 10.9 / 19.7 | 22.7 / 31.1 | 21.3 / 25.1 | 2.08× | 1.95× |
+| tabbed startup | 174.6 / 203.4 | 892.1 / 1002.5 | 991.5 / 1069.2 | 5.11× | 5.68× |
+| tabbed next | 28.4 / 41.7 | 28.7 / 41.2 | 30.3 / 49.4 | 1.01× | 1.07× |
+| tabbed previous | 8.9 / 16.2 | 23.0 / 31.4 | 20.4 / 23.7 | 2.58× | 2.29× |
+
+On the tabbed preview, source reached 99.0% and the archive 93.7% of
+LazyGit's median speed. The maxima were 53.2 and 60.0 ms against 48.7 ms.
+In the small staging fixture the source published the index in 17.5 ms
+and the status label arrived in 43.2 ms. The archive label had a median
+absolute deviation of 8.7 ms and peaked at 105.0 ms. The source next-file
+sample peaked at 118.8 ms despite a 23.5 ms median. The archive's forward
+burst had a 42.2 ms median absolute deviation and a 255.3 ms maximum.
+
+The separate headless check started after imports. In a 500-commit,
+two-file repository the first frame took 313.5 ms. Across ten observations
+the medians were 8.1 ms for an unchanged poll, 58.2 ms for forced refresh,
+66.6 ms for stage and 74.7 ms for unstage including the Textual repaint.
+Full checkpoint capture and verification took 80.3 and 91.0 ms respectively.
+These timings use a different clock and completion rule from the terminal.
+
+#### Comparing the two revisions on the same host
+
+The preceding alternating order leaves source in the middle every time.
+For a separate comparison, ten rounds put each of five clients in every
+position twice, and every ordered pair of consecutive clients occurred
+twice per scenario. The two older builds came from
+[`ae5e33a`](https://github.com/vkeerthivikram/lazysnake/commit/ae5e33a94b451468531798299f3bb7c2cabd4eea).
+The two newer builds came from `5834e8f`. All five clients ran through
+the unchanged older measurement function, with the same Python executable
+for the four LazySnake builds, identical lockfiles and the same pinned
+LazyGit binary. The launcher verified each import path and Textual version.
+
+All 90 blocks finished on the first attempt. All 450 sessions exited 0,
+yielding 4,250 observations. Each client had ten starts per scenario,
+30 measurements per action, 100 steps per walk direction and ten bursts
+each way. Ratios here use unrounded observations. No samples were removed.
+
+| Scenario and endpoint | LazyGit | Old source | Old archive | New source | New archive |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| index startup | 199.1 / 245.9 | 989.8 / 1072.9 (4.97×) | 1103.6 / 1344.9 (5.54×) | 913.1 / 970.7 (4.59×) | 1089.9 / 1185.7 (5.47×) |
+| index stage | 7.1 / 12.7 | 11.6 / 17.2 (1.63×) | 10.5 / 16.4 (1.48×) | 18.0 / 24.3 (2.52×) | 16.9 / 20.1 (2.37×) |
+| index unstage | 8.9 / 13.3 | 12.4 / 16.9 (1.40×) | 12.1 / 17.0 (1.36×) | 19.0 / 24.8 (2.14×) | 17.6 / 24.5 (1.98×) |
+| index stage-status | 13.2 / 22.8 | 47.0 / 60.2 (3.56×) | 40.9 / 55.0 (3.10×) | 43.7 / 59.7 (3.31×) | 41.2 / 56.4 (3.12×) |
+| index unstage-status | 13.5 / 19.1 | 42.3 / 52.0 (3.13×) | 39.3 / 52.9 (2.91×) | 48.3 / 56.9 (3.58×) | 43.9 / 71.7 (3.25×) |
+| navigation startup | 189.0 / 210.2 | 1006.8 / 1055.0 (5.33×) | 1163.1 / 1255.7 (6.16×) | 955.7 / 1243.4 (5.06×) | 1205.5 / 1243.8 (6.38×) |
+| navigation next | 12.0 / 19.5 | 26.6 / 57.7 (2.21×) | 25.9 / 45.0 (2.15×) | 20.9 / 32.6 (1.73×) | 22.0 / 33.6 (1.83×) |
+| navigation previous | 9.7 / 14.4 | 22.3 / 29.2 (2.30×) | 24.3 / 36.2 (2.50×) | 18.2 / 32.0 (1.87×) | 17.3 / 33.1 (1.79×) |
+| burst startup | 199.4 / 248.2 | 1098.9 / 1191.6 (5.51×) | 1288.7 / 1637.5 (6.46×) | 1039.0 / 1113.2 (5.21×) | 1185.8 / 1316.8 (5.95×) |
+| burst forward | 22.9 / 37.0 | 135.6 / 153.6 (5.91×) | 143.3 / 150.9 (6.25×) | 126.3 / 161.1 (5.51×) | 158.8 / 274.0 (6.92×) |
+| burst return | 19.5 / 30.7 | 143.4 / 179.9 (7.37×) | 147.7 / 177.4 (7.59×) | 135.9 / 167.0 (6.98×) | 154.0 / 188.5 (7.91×) |
+| big startup | 202.3 / 239.6 | 1006.5 / 1209.9 (4.98×) | 1145.0 / 1297.5 (5.66×) | 997.8 / 1211.3 (4.93×) | 1152.2 / 1354.6 (5.70×) |
+| big stage | 13.9 / 32.6 | 18.6 / 34.6 (1.34×) | 18.4 / 33.5 (1.33×) | 23.7 / 43.0 (1.71×) | 21.9 / 37.8 (1.58×) |
+| big unstage | 11.0 / 19.1 | 20.0 / 27.6 (1.81×) | 17.8 / 26.4 (1.62×) | 23.1 / 45.5 (2.10×) | 22.1 / 26.4 (2.00×) |
+| big stage-status | 19.1 / 38.4 | 58.7 / 83.7 (3.07×) | 56.8 / 82.4 (2.96×) | 58.3 / 81.3 (3.05×) | 56.6 / 76.3 (2.96×) |
+| big unstage-status | 16.0 / 24.3 | 57.2 / 82.4 (3.57×) | 57.2 / 67.8 (3.57×) | 56.4 / 83.4 (3.52×) | 54.2 / 70.8 (3.39×) |
+| big-navigation startup | 204.9 / 225.9 | 986.5 / 1070.0 (4.82×) | 1284.5 / 1385.2 (6.27×) | 986.5 / 1164.7 (4.82×) | 1177.6 / 1325.4 (5.75×) |
+| big-navigation next | 13.4 / 20.1 | 28.1 / 52.7 (2.09×) | 25.5 / 55.7 (1.90×) | 20.3 / 40.7 (1.51×) | 17.9 / 49.8 (1.33×) |
+| big-navigation previous | 11.4 / 18.8 | 20.2 / 42.6 (1.77×) | 23.2 / 39.6 (2.04×) | 15.7 / 29.2 (1.38×) | 17.3 / 30.1 (1.52×) |
+| long startup | 192.7 / 233.7 | 954.1 / 1046.3 (4.95×) | 1094.6 / 1364.9 (5.68×) | 918.3 / 1079.5 (4.77×) | 1061.6 / 1314.8 (5.51×) |
+| long next | 14.0 / 24.9 | 28.0 / 40.0 (2.00×) | 25.9 / 41.8 (1.85×) | 27.5 / 44.2 (1.96×) | 26.6 / 43.0 (1.90×) |
+| long previous | 10.0 / 17.3 | 21.6 / 36.6 (2.15×) | 20.6 / 40.5 (2.05×) | 22.1 / 31.9 (2.20×) | 22.8 / 38.1 (2.27×) |
+| walk startup | 203.3 / 253.3 | 1063.3 / 1165.5 (5.23×) | 1112.8 / 1220.4 (5.47×) | 972.2 / 1227.3 (4.78×) | 1183.1 / 1240.4 (5.82×) |
+| walk first | 10.9 / 19.9 | 31.8 / 51.3 (2.92×) | 27.0 / 52.0 (2.47×) | 23.3 / 39.7 (2.14×) | 23.4 / 40.7 (2.15×) |
+| walk return | 10.9 / 20.7 | 25.6 / 46.3 (2.35×) | 25.6 / 45.9 (2.35×) | 21.8 / 34.2 (2.00×) | 21.2 / 35.3 (1.94×) |
+| untracked startup | 203.2 / 229.1 | 838.5 / 993.9 (4.13×) | 1076.3 / 1158.7 (5.30×) | 939.6 / 1110.5 (4.62×) | 1055.9 / 1106.1 (5.20×) |
+| untracked next | 21.2 / 29.7 | 33.3 / 50.7 (1.57×) | 26.5 / 35.4 (1.25×) | 28.4 / 38.9 (1.34×) | 28.2 / 43.4 (1.33×) |
+| untracked previous | 9.5 / 17.3 | 22.4 / 41.0 (2.36×) | 22.4 / 30.1 (2.36×) | 22.9 / 28.5 (2.42×) | 19.9 / 27.2 (2.11×) |
+| tabbed startup | 186.4 / 207.1 | 876.3 / 1011.0 (4.70×) | 1122.4 / 1137.2 (6.02×) | 878.0 / 1031.8 (4.71×) | 1020.2 / 1129.0 (5.47×) |
+| tabbed next | 30.6 / 44.7 | 34.0 / 51.9 (1.11×) | 36.3 / 47.2 (1.19×) | 32.9 / 50.3 (1.08×) | 38.1 / 49.6 (1.25×) |
+| tabbed previous | 10.3 / 20.7 | 21.6 / 38.0 (2.10×) | 23.6 / 46.1 (2.29×) | 23.1 / 30.0 (2.25×) | 23.0 / 29.4 (2.23×) |
+
+Relative to the older revision, **20 of 31 source medians and 16 of 31
+archive medians improved**. The p90 improved on 15 and 17 endpoints
+respectively. Neither build matched LazyGit on any median. Only the
+source reached 90% speed on the tabbed preview in this comparison.
+Differences across run orders are a reason to keep both experiments.
+
+For the following paired counts each round contributes one median per
+client and action. This gives each fresh process equal weight. The counts
+describe these samples and do not establish statistical significance.
+
+- First visits on the walk improved in 8 of 10 pairs for each build.
+  The paired median savings were 5.4 ms from source and 4.5 ms from the
+  archive. In the bigger repository the next preview improved in 9 of 10
+  source pairs and 8 of 10 archive pairs.
+- Index publication for stage was slower in 10 of 10 source pairs and
+  9 of 10 archive pairs in the small repository. Median paired costs were
+  7.7 and 5.4 ms. This includes the new HEAD identity check. The stage
+  label followed a different pattern, with source medians going from
+  47.0 to 43.7 ms and the archive from 40.9 to 41.2 ms.
+- The forward burst improved in 7 of 10 source pairs but only 3 of 10
+  archive pairs. The new archive had a 29.4 ms median absolute deviation
+  and a 332.8 ms maximum on that action. The return improved in 6 of 10
+  source pairs and 3 of 10 archive pairs. The ordinary untracked preview
+  improved in only 1 of 10 archive pairs.
+- The old source had an unusually slow 1,871.7 ms small-repository startup.
+  Even with that observation retained, comparing median startup within
+  rounds gave a 70.1 ms source saving, with 8 of 10 pairs faster.
+
+#### Acting on the first visible diff
+
+The first key went straight to the terminal when the first changed line
+appeared. The `ready-*` rows measure from process launch through the
+indicated first result. Other action rows start with that keypress.
+Unstage and the reverse direction use the normal settling interval.
+Each case used six starts per client with alternating order.
+
+All 72 sessions exited 0. All 396 readings and the time from launch
+through the first result were checked. On the small repository the
+source took about 1.44 seconds from launch through the stage label,
+the archive 1.53 seconds and LazyGit 0.26 seconds. A visible first
+line does not mean every initial task has finished. The table uses
+the reported samples at 0.1 ms precision to compute medians and ratios.
+
+| Scenario and endpoint | LazyGit | Source | Archive | Source ratio | Archive ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| index startup | 199.7 / 247.8 | 1267.8 / 1491.8 | 1382.5 / 1535.2 | 6.35× | 6.92× |
+| index stage | 30.3 / 45.2 | 121.8 / 161.2 | 78.5 / 118.4 | 4.02× | 2.59× |
+| index unstage | 9.6 / 20.7 | 24.2 / 65.0 | 22.0 / 56.4 | 2.52× | 2.29× |
+| index stage-status | 47.6 / 85.5 | 158.4 / 205.8 | 129.8 / 174.1 | 3.33× | 2.73× |
+| index unstage-status | 12.9 / 36.4 | 67.9 / 159.1 | 57.3 / 99.3 | 5.27× | 4.44× |
+| index ready-index | 231.5 / 276.4 | 1393.8 / 1576.1 | 1479.1 / 1626.2 | 6.02× | 6.39× |
+| index ready-status | 261.9 / 306.2 | 1440.7 / 1613.3 | 1532.5 / 1677.1 | 5.50× | 5.85× |
+| navigation startup | 181.9 / 237.5 | 1151.7 / 1362.3 | 1344.0 / 1495.6 | 6.33× | 7.39× |
+| navigation next | 27.9 / 40.2 | 91.0 / 115.9 | 102.2 / 186.8 | 3.27× | 3.67× |
+| navigation previous | 13.1 / 14.6 | 18.1 / 21.5 | 16.2 / 18.5 | 1.38× | 1.24× |
+| navigation ready-next | 204.7 / 277.7 | 1254.2 / 1455.2 | 1435.2 / 1610.9 | 6.13× | 7.01× |
+| burst startup | 203.7 / 237.1 | 1200.0 / 1469.7 | 1521.0 / 1994.1 | 5.89× | 7.47× |
+| burst forward | 71.7 / 77.7 | 214.6 / 280.7 | 219.4 / 243.3 | 2.99× | 3.06× |
+| burst return | 19.4 / 25.0 | 184.1 / 223.3 | 196.9 / 260.0 | 9.46× | 10.12× |
+| burst ready-forward | 274.4 / 310.6 | 1407.0 / 1711.3 | 1741.0 / 2214.4 | 5.13× | 6.34× |
+| big startup | 253.1 / 396.1 | 1240.0 / 1558.4 | 1254.8 / 1676.2 | 4.90× | 4.96× |
+| big stage | 44.9 / 77.2 | 197.6 / 219.2 | 170.3 / 313.9 | 4.40× | 3.79× |
+| big unstage | 24.3 / 56.4 | 34.2 / 41.2 | 28.7 / 30.9 | 1.41× | 1.18× |
+| big stage-status | 66.0 / 91.9 | 251.2 / 309.2 | 219.6 / 385.6 | 3.81× | 3.33× |
+| big unstage-status | 28.6 / 63.2 | 68.4 / 89.1 | 65.3 / 96.1 | 2.39× | 2.28× |
+| big ready-index | 300.4 / 443.0 | 1451.9 / 1771.5 | 1413.3 / 1866.5 | 4.83× | 4.70× |
+| big ready-status | 330.8 / 454.7 | 1524.7 / 1848.3 | 1467.0 / 1938.2 | 4.61× | 4.43× |
+
+#### Time to the next edit after staging
+
+A separate experiment compared Files row reuse against the preceding
+implementation at `13c88da` before the later mouse and fallback changes.
+For each count of changed files it used all six orders of the three clients
+in disposable 500-commit repositories. Each of the 54 sessions staged
+one file and verified its index bytes, every remaining unstaged path and
+its contents, the lock and the exit code. The next endpoint required the
+next file's changed line. It improved in 17 of 18 pairs. Startup was
+slower in 14 of those 18 pairs. The last two columns compare the new
+source with the old source within each round. Negative values mean less
+elapsed time.
+
+| Dirty files and endpoint | LazyGit | Before | After | Median paired change | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 25 startup | 192.1 / 283.6 | 962.0 / 1044.6 (5.01×) | 1050.6 / 1184.6 (5.47×) | +74.5 | 2/6 |
+| 25 stage | 10.1 / 13.3 | 24.1 / 83.4 (2.39×) | 22.9 / 30.6 (2.27×) | -1.2 | 3/6 |
+| 25 next | 19.0 / 30.0 | 135.5 / 219.2 (7.14×) | 100.6 / 118.2 (5.31×) | -29.1 | 6/6 |
+| 80 startup | 218.5 / 304.7 | 1028.6 / 1077.1 (4.71×) | 1050.0 / 1308.0 (4.80×) | +31.7 | 1/6 |
+| 80 stage | 10.3 / 116.0 | 18.7 / 34.2 (1.82×) | 15.9 / 111.3 (1.55×) | -2.6 | 4/6 |
+| 80 next | 37.3 / 135.8 | 194.7 / 293.5 (5.23×) | 99.2 / 223.5 (2.66×) | -103.5 | 5/6 |
+| 250 startup | 229.2 / 253.0 | 1027.7 / 1069.8 (4.48×) | 1058.1 / 1238.9 (4.62×) | +19.8 | 1/6 |
+| 250 stage | 12.9 / 16.1 | 18.3 / 26.5 (1.42×) | 19.0 / 22.8 (1.48×) | +0.0 | 3/6 |
+| 250 next | 24.8 / 36.0 | 172.7 / 188.1 (6.98×) | 101.3 / 142.7 (4.09×) | -71.4 | 6/6 |
+
+The checked-in `--dirty-files` comparison below uses the final runtime
+code, including the later guards. Each size had six rounds in alternating
+order. All 54 sessions exited 0. For example, among 80 edited files the
+source changed the index in 33.8 ms, but took 129.9 ms to show the next
+edit. The corresponding LazyGit medians were 13.2 and 30.3 ms. This
+preview check is stricter than watching for the staging label.
+
+| Edits and endpoint | LazyGit | Source | Archive | Source ratio | Archive ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 25 startup | 222.3 / 250.8 | 1190.3 / 1662.5 | 1361.6 / 1644.8 | 5.35× | 6.13× |
+| 25 stage | 15.3 / 28.4 | 28.4 / 53.5 | 21.1 / 61.2 | 1.86× | 1.38× |
+| 25 stage-preview | 33.6 / 42.3 | 130.0 / 167.6 | 102.5 / 172.9 | 3.87× | 3.05× |
+| 80 startup | 204.6 / 237.6 | 1229.9 / 1440.7 | 1410.2 / 1678.0 | 6.01× | 6.89× |
+| 80 stage | 13.2 / 63.3 | 33.8 / 103.7 | 29.6 / 84.5 | 2.56× | 2.24× |
+| 80 stage-preview | 30.3 / 102.5 | 129.9 / 219.8 | 130.1 / 211.3 | 4.29× | 4.29× |
+| 250 startup | 254.1 / 313.9 | 1168.6 / 1295.6 | 1395.0 / 1517.1 | 4.60× | 5.49× |
+| 250 stage | 16.7 / 30.3 | 23.2 / 49.2 | 28.2 / 42.9 | 1.39× | 1.69× |
+| 250 stage-preview | 31.8 / 56.6 | 110.2 / 152.2 | 146.5 / 186.6 | 3.47× | 4.61× |
+
+#### A portable archive with four bytecode caches
+
+The optional `--all-pythons` build needs all four CPython versions
+installed locally. Its bootstrap selects the interpreter's matching
+cache. The default build still works on other supported interpreters
+through the source fallback. This comparison uses navigation in the
+two-file, 500-commit repository. On each Python version the four clients
+each occupied every launch position twice in eight rounds. The matching
+build uses that minor's bytecode. The 3.14 build falls back to source on
+the three older interpreters. On 3.14 the two single-version labels
+refer to the same archive, a useful indication of run-to-run variation.
+Each cell gives the median and p90 in milliseconds. With eight starts
+the p90 is also the maximum.
+
+The archive with four caches occupied 23,173,924 bytes compared with
+10,552,372 bytes for the single 3.14 build in this comparison. The check
+verified 449 bytecode hashes and the CLI entry for each interpreter.
+All 128 terminal sessions exited 0. On 3.11–3.13 the median startup
+fell from 3.45–3.55 seconds with the ordinary archive to 1.32–1.49
+seconds with all four caches. A build for just the target interpreter
+was faster still at 1.02–1.21 seconds. The extra caches are useful when
+distributing one archive for multiple Python versions.
+
+| CPython and endpoint | LazyGit | Matching build | 3.14 build | All four caches |
+| --- | ---: | ---: | ---: | ---: |
+| 3.11 startup | 193.8 / 297.3 | 1182.1 / 1595.1 (6.10×) | 3448.7 / 3893.2 (17.79×) | 1396.4 / 2406.8 (7.20×) |
+| 3.11 next | 14.5 / 31.4 | 49.7 / 64.6 (3.43×) | 67.3 / 87.2 (4.63×) | 45.5 / 57.4 (3.13×) |
+| 3.11 previous | 9.6 / 13.8 | 28.6 / 56.6 (2.98×) | 33.1 / 44.4 (3.45×) | 30.1 / 35.4 (3.13×) |
+| 3.12 startup | 197.6 / 237.6 | 1210.4 / 1349.9 (6.12×) | 3552.1 / 5589.7 (17.97×) | 1486.2 / 2322.2 (7.52×) |
+| 3.12 next | 12.9 / 40.6 | 35.5 / 50.9 (2.74×) | 56.7 / 85.4 (4.38×) | 47.7 / 211.6 (3.68×) |
+| 3.12 previous | 11.1 / 27.6 | 15.5 / 25.6 (1.40×) | 18.8 / 36.1 (1.69×) | 23.8 / 28.4 (2.15×) |
+| 3.13 startup | 177.1 / 213.5 | 1021.2 / 1419.5 (5.77×) | 3479.9 / 4846.0 (19.65×) | 1319.2 / 1524.7 (7.45×) |
+| 3.13 next | 12.6 / 18.4 | 31.4 / 62.0 (2.48×) | 44.7 / 149.3 (3.54×) | 25.5 / 40.8 (2.02×) |
+| 3.13 previous | 7.5 / 45.5 | 15.5 / 45.6 (2.08×) | 15.6 / 21.2 (2.09×) | 15.7 / 44.1 (2.11×) |
+| 3.14 startup | 172.6 / 189.8 | 1208.5 / 1436.8 (7.00×) | 1190.6 / 1356.4 (6.90×) | 1217.9 / 1306.0 (7.06×) |
+| 3.14 next | 12.0 / 16.2 | 45.7 / 81.9 (3.82×) | 30.2 / 51.8 (2.52×) | 36.9 / 93.2 (3.09×) |
+| 3.14 previous | 10.6 / 18.8 | 15.9 / 21.4 (1.50×) | 14.8 / 61.3 (1.40×) | 13.5 / 18.0 (1.27×) |
+
+#### The page boundary and interpreter versions
+
+The 62 and 63 key bursts used the same 71 edited files as the 70-key
+run. Only the input length and the expected marker changed. Each table
+keeps startup separate. The first pairs each Python version with the
+ordinary 3.14 archive, which loads source on older Python versions. The
+second compares this fallback with an archive built for the interpreter
+under test. All cases used the same pinned LazyGit executable and six
+starts per client.
+
+| Scenario and endpoint | LazyGit | Source | 3.14 archive | Source ratio | 3.14 archive ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| burst62 startup | 252.2 / 257.1 | 1192.7 / 1572.7 | 1268.4 / 1579.3 | 4.73× | 5.03× |
+| burst62 forward | 28.3 / 38.0 | 118.8 / 255.7 | 103.8 / 135.8 | 4.20× | 3.67× |
+| burst62 return | 27.7 / 43.0 | 112.1 / 216.3 | 112.6 / 191.8 | 4.05× | 4.06× |
+| burst63 startup | 203.7 / 237.8 | 1114.4 / 1242.2 | 1286.5 / 1381.9 | 5.47× | 6.32× |
+| burst63 forward | 21.9 / 25.0 | 111.7 / 148.5 | 118.8 / 126.9 | 5.10× | 5.42× |
+| burst63 return | 25.4 / 31.3 | 165.0 / 310.3 | 155.4 / 179.2 | 6.50× | 6.12× |
+| 3.11-index startup | 204.9 / 250.3 | 1145.2 / 1412.5 | 3269.3 / 3880.7 | 5.59× | 15.96× |
+| 3.11-index stage | 7.5 / 11.9 | 20.3 / 31.9 | 21.1 / 29.5 | 2.71× | 2.81× |
+| 3.11-index unstage | 9.0 / 18.0 | 23.1 / 38.7 | 22.0 / 28.5 | 2.57× | 2.44× |
+| 3.11-index stage-status | 11.5 / 18.1 | 57.5 / 70.7 | 71.0 / 91.7 | 5.00× | 6.17× |
+| 3.11-index unstage-status | 13.7 / 34.4 | 58.5 / 77.1 | 58.9 / 71.4 | 4.27× | 4.30× |
+| 3.11-navigation startup | 192.8 / 323.8 | 1147.9 / 1278.2 | 3219.4 / 3696.6 | 5.95× | 16.70× |
+| 3.11-navigation next | 13.0 / 18.1 | 29.7 / 41.6 | 34.4 / 74.1 | 2.28× | 2.65× |
+| 3.11-navigation previous | 12.2 / 34.9 | 28.9 / 38.1 | 30.6 / 120.2 | 2.37× | 2.51× |
+| 3.12-index startup | 221.8 / 269.8 | 1022.6 / 1242.5 | 3308.5 / 3711.5 | 4.61× | 14.92× |
+| 3.12-index stage | 8.4 / 13.1 | 20.4 / 52.9 | 18.9 / 24.2 | 2.43× | 2.25× |
+| 3.12-index unstage | 10.6 / 21.7 | 18.3 / 21.8 | 20.2 / 48.3 | 1.73× | 1.91× |
+| 3.12-index stage-status | 13.8 / 20.8 | 50.3 / 103.2 | 53.5 / 75.1 | 3.64× | 3.88× |
+| 3.12-index unstage-status | 18.3 / 38.7 | 47.6 / 56.5 | 51.5 / 88.7 | 2.60× | 2.81× |
+| 3.12-navigation startup | 183.7 / 226.5 | 993.3 / 1088.0 | 3031.8 / 3497.8 | 5.41× | 16.50× |
+| 3.12-navigation next | 14.8 / 24.2 | 18.3 / 42.3 | 19.2 / 42.8 | 1.24× | 1.30× |
+| 3.12-navigation previous | 10.1 / 16.7 | 19.4 / 36.9 | 17.7 / 24.4 | 1.92× | 1.75× |
+| 3.13-index startup | 172.5 / 282.5 | 1012.3 / 1236.7 | 3308.6 / 4553.0 | 5.87× | 19.18× |
+| 3.13-index stage | 8.0 / 26.4 | 18.2 / 23.0 | 18.3 / 25.3 | 2.27× | 2.29× |
+| 3.13-index unstage | 9.5 / 16.4 | 16.7 / 25.3 | 17.5 / 32.9 | 1.76× | 1.84× |
+| 3.13-index stage-status | 13.5 / 36.9 | 47.6 / 71.1 | 51.6 / 81.1 | 3.53× | 3.82× |
+| 3.13-index unstage-status | 16.4 / 27.4 | 42.9 / 63.1 | 47.3 / 73.3 | 2.62× | 2.88× |
+| 3.13-navigation startup | 172.4 / 191.2 | 936.4 / 1077.3 | 3171.2 / 3689.6 | 5.43× | 18.39× |
+| 3.13-navigation next | 11.6 / 17.6 | 16.3 / 36.9 | 16.9 / 57.5 | 1.41× | 1.46× |
+| 3.13-navigation previous | 10.0 / 22.7 | 16.0 / 20.2 | 18.1 / 29.0 | 1.60× | 1.81× |
+
+| Scenario and endpoint | LazyGit | 3.14 archive | Matched archive | 3.14 archive ratio | Matched archive ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3.11-archives startup | 175.6 / 191.7 | 2763.8 / 2853.4 | 1065.5 / 1280.9 | 15.74× | 6.07× |
+| 3.11-archives next | 12.1 / 22.4 | 49.9 / 57.0 | 42.1 / 81.4 | 4.12× | 3.48× |
+| 3.11-archives previous | 10.2 / 15.3 | 30.0 / 33.0 | 27.3 / 35.2 | 2.94× | 2.68× |
+| 3.12-archives startup | 184.5 / 209.0 | 3071.1 / 4242.4 | 1073.3 / 1458.2 | 16.65× | 5.82× |
+| 3.12-archives next | 13.5 / 22.2 | 50.5 / 56.6 | 24.4 / 132.8 | 3.74× | 1.81× |
+| 3.12-archives previous | 13.2 / 20.0 | 15.8 / 17.9 | 17.4 / 31.6 | 1.20× | 1.32× |
+| 3.13-archives startup | 181.6 / 290.5 | 3349.4 / 3466.1 | 1059.3 / 1129.5 | 18.44× | 5.83× |
+| 3.13-archives next | 12.6 / 14.1 | 35.5 / 84.6 | 38.3 / 57.1 | 2.82× | 3.04× |
+| 3.13-archives previous | 12.0 / 41.6 | 15.8 / 17.0 | 15.5 / 18.2 | 1.32× | 1.29× |
+
+One 63-key block stopped after five successful launches when the
+sixth launch, LazyGit in round two, did not emit the expected forward
+marker within eight seconds. That run remains incomplete. The table
+uses a fresh complete 18-session repeat with the same input, target,
+client order and timeout. The 62-key block and interpreter comparisons
+passed on the first attempt. The two tables cover 198 complete sessions
+and 1,350 readings. The initial incomplete block is excluded as a whole.
+
+The source return rose from 112.1 to 165.0 ms across the page boundary
+and the archive return from 112.6 to 155.4 ms. Forward time did not
+show the same pattern on both builds. A separate headless 500-commit
+fixture with 1,002 tracked files took 374.3 ms to start after imports.
+Over ten observations each, median poll, refresh, stage and unstage
+took 12.1, 70.0, 83.0 and 81.2 ms. A full capture took 142.5 ms.
+A fresh capture plus verification took 147.5 ms.
+
+#### What changed and why
+
+- `5bf649f` repaints changed diff rows and titles while keeping the scrollbar,
+  cursor and focus state current. A wake-up after a render batch requests
+  one cell instead of invalidating the whole pane. In a diagnostic trace,
+  updating a title emitted 206 characters, down from 6,881. Character
+  count describes output volume. It does not measure a complete paint.
+- `cb5b769` rejects staging against a different branch or commit, even when
+  a ref-only update leaves the index byte-for-byte unchanged. The check runs
+  after writing the private copy and before publication, with a final index
+  check and no intervening await through undo recording. The fallback also
+  checks HEAD. Four stale-state tests failed on the baseline. On a small
+  repository the added check raised median stage / unstage from 10.8 / 13.0
+  to 16.3 / 17.0 ms in an alternating comparison. This cost remains in
+  every subsequent measurement.
+- `ffcf9f5` asks Git for both the object ID and full symbolic name for a
+  named branch. Unborn and detached states still use porcelain. With
+  15,002 tracked files the isolated check fell from 20.3 to 5.5 ms. In
+  eight paired sessions, stage fell from 123.7 to 106.2 ms and its label
+  from 216.9 to 188.4 ms. Unstage rose from 124.1 to 138.5 ms and its
+  label from 224.7 to 235.0 ms. Four of eight unstage pairs improved.
+- `02b2735` gets the stylesheet through the existing package loader. Lookup
+  in the archive dropped from 10.8–12.5 to 0.10–0.15 ms across Python
+  versions. In 24 terminal launches the overall median was essentially
+  unchanged at 1,001 vs 1,004 ms.
+- `13c88da` counts untracked lines in 64 KiB reads, retaining bounded
+  prefixes of display rows. Text decoding still handles universal newlines,
+  replacement characters and split UTF-8 sequences. On each Python version
+  432 synthetic files matched both the old reader and an independent line
+  oracle. On 3.14 a two-million-character line went from 1.38 to 0.57 ms.
+  Across 40 ordinary 100,000-line previews per variant, the next file took
+  30.0 vs 27.6 ms and returning took 23.4 vs 21.6 ms. The slowest next
+  preview rose from 70.8 to 156.4 ms.
+- `99495ce` keeps mounted file rows only when the entry and side match
+  and the retained rows have the same order. The cursor and action target
+  change synchronously. Removed rows cannot take the place of a new target
+  during asynchronous removal. The comparison above measures the next
+  file after staging in a busy working tree.
+
+#### Experiments left out
+
+- Starting status earlier let it finish before mounting. Layout and preview
+  scheduling absorbed most of the time saved. In 108 ordinary launches
+  and 12 instrumented launches, three of four fixture medians regressed.
+  Waiting briefly for the first preview also gave mixed immediate-action
+  results. The normal input path and startup behavior remain intact.
+- A flatter layout matched text, geometry and focus across 50 states at
+  five terminal sizes. Combining it with a narrower cursor repaint took
+  the 70-key burst from 128.6 to 113.1 ms forward and from 122.8 to
+  140.4 ms back, including a 341.4 ms return. Binding caching and delayed
+  previews also had inconsistent effects around the page boundary.
+- Removing a path guard failed two of four safety checks. The guard stays.
+  Disabling Git index preloading for single literal paths helped only four
+  of eight large-repository stage pairs and two of eight unstage pairs.
+  Git retains control of index preloading.
+- Raising the wait for a quick Git result from 6 to 12 ms improved the
+  initial 70-key burst sample. A second 112-session comparison found
+  that the forward trip took 23.1 ms longer and the return took 7.1 ms
+  less by median paired difference. The stage and unstage labels each
+  slowed in six of eight small-repository pairs. The wait remains 6 ms.
+
+#### Which edits undo can safely restore
+
+The ordinary Files path applies Git's changes to a private index. Before
+publishing, it checks that the reviewed HEAD still names the same branch
+and commit, then checks the index again. A tag named `HEAD` can make Git
+omit the full symbolic name. In that case the check uses porcelain.
+A rejected selection preserves redo.
+
+Some indexes, including those selected by `GIT_INDEX_FILE`, require a
+full checkpoint and a real Git write. In four reproductions at `ec4b8bd`,
+another process staged an already edited file or changed its
+assume-unchanged flag during a stage or unstage. Undo discarded the
+other process's change. Worktree bytes alone could not detect it.
+
+At `e39d042`, fallback staging compares the logical index records outside
+the selected paths across both captures. It reuses Git's NUL-delimited
+listing, including flags and conflict stages. An unrelated change blocks
+undo. A truncated listing above 32 MiB blocks the action before it starts
+or blocks undo if the write has already happened. The full checkpoint
+also checks the worktree and refs. Regression tests cover normal undo and
+redo, rename pairs, marked files, hunks, stage all, unstage all and
+truncation on either capture.
+
+These checks do not lock out other Git clients. A concurrent writer to
+the **same selected path** during fallback staging can still be hard to
+distinguish from the approved action. Changes after the checkpoint are
+checked separately before undo or redo. Avoid simultaneous writers during
+a mutation. A future design should capture the intended result separately
+and compare it with the actual write before enabling undo.
+
+The Files panel also rejects queued clicks on detached rows and clicks
+from before a row was reassigned. Both cases reproduced before `ec4b8bd`.
+
+#### Verification and failures
+
+[The hosted matrix at 5834e8f](https://github.com/vkeerthivikram/lazysnake/actions/runs/53028160957)
+passed all eight jobs. Each Linux job on CPython 3.11–3.14 passed 892
+tests. On 3.14, macOS passed 890 with two skips and Windows passed 886
+with six skips. Lint and build passed. Cross-platform CI checks correctness.
+The timings above were collected only on Linux.
+
+- The earlier `e39d042` matrix exposed a test double that rejected the
+  new index scope before simulating an editor save. It failed on all six
+  hosted test jobs and in four local Linux runs, each with 891 other
+  tests passing. `7dbfda1` forwards the scope and checks its path.
+- At `7dbfda1`, Windows read a staged hunk while Git was finishing
+  `apply --index`. A separate Linux reproduction saw the new file with
+  the old index in 8 of 20 reverse applies. Both were correct after Git
+  exited in all 20. `5834e8f` waits for the discard action to finish and
+  checks both final contents. Neither test fix changes the shipped code.
+- An earlier macOS failure involved waiting on a superseded poll while
+  applying a historical patch. The test now waits for the submitted action
+  itself. A separate intermediate macOS job was cancelled before it ran.
+- The non-editable 3.11 wheel passed 892 tests in 1,667.60 seconds and
+  the non-editable 3.14 source distribution passed 892 in 1,500.03 seconds.
+  Both resolved to the installed package before and after the suite.
+  Test groups ran with a Linux child subreaper to collect orphaned
+  processes. Ten further 3.11 wheel runs used isolated Python without
+  that wrapper. Each delayed-pipe shutdown finished under an 18-second
+  timeout, reported a cancelled worker, zero workers left and the child
+  gone, and exited 0 without pending tasks or warnings.
+- In the local source matrix at `5834e8f`, 3.12 and 3.13 each passed
+  892 tests. Both 3.11 and 3.14 passed 891 and failed one. The push
+  test for a branch and tag sharing a name waited on every worker,
+  including an unrelated poll superseded by the push. Two of five
+  isolated 3.14 repetitions reproduced the cancelled poll.
+  `db8cd2c` waits for the submitted push and checks its result on both
+  success and stale review. Both cases passed on all four minors, all
+  five 3.14 repeats passed, and the 17-test remote suite passed.
+  [All eight hosted jobs at db8cd2c](https://github.com/vkeerthivikram/lazysnake/actions/runs/53044018466)
+  passed with the same counts as `5834e8f`. The two revisions differ
+  only in that test file. Push tests used disposable local bare remotes.
+- Ruff lint and format, strict mypy and packaging passed. All 89 Python
+  sources matched the checkout in the wheel, sdist and portable archive.
+  Both the common 3.14 archive and locally built matching archives passed
+  launch, editor, stage and undo checks across all four interpreters.
+- All twelve endurance runs completed 65 cycles each, for 780 cycles.
+  Eleven used real terminals, covering the two archive configurations
+  on four Python versions, 3.14 source and the 3.11 wheel and 3.14 sdist
+  executables. The remaining run used the 3.14 headless Pilot. Each
+  finished with unchanged HEAD, no index lock and a clean `git fsck`.
+- Separate terminal checks covered later CRLF edits, independent index
+  changes and hidden files in 16 source and archive runs. In the first
+  concurrent run, two other 3.11 archive checks timed out waiting for
+  the **initial** file or commit text. Both processes were still running
+  at nine seconds. The combined command therefore exited 1. Running
+  the historical patch and reflog checks serially with the same scripts
+  and deadlines passed all 56 sessions across the four Python versions.
+  This confirms the serial cases. The loaded startup timeouts remain
+  a limitation.
+- Three more runs on each of 3.11 and 3.14 passed all 146 tests per run.
+  These covered subprocess cancellation, full and index undo, the poll
+  storm, a timeout after the parent shell exits, untracked scan
+  cancellation, hidden edits and stale conflict review.
+
+#### Performance roadmap
+
+1. **Launch and first input.** Profile import time, stylesheet parsing,
+   the first layout and the first actionable diff together. Earlier
+   status completion alone left the preview waiting for layout. Keep
+   the immediate Space and navigation checks, along with startup error
+   handling and an ordinary cold process for each client.
+2. **Long navigation bursts.** Measure page removal, mounting and layout
+   against the 62, 63 and 70 key cases in both directions. Reduce row
+   construction and invalidation before changing event dispatch. Verify
+   the exact cursor, preview, selection, mouse target and subsequent
+   action after each burst and resize.
+3. **Safe index updates and feedback.** The extra check for a changed
+   branch or commit costs a Git round trip. Investigate how to share
+   verified information without widening the window between review
+   and publication. Keep the final index check, stale HEAD rejection,
+   full fallback verification and undo protections. Measure publication,
+   label, next-file preview and complete repaint independently.
+4. **Portable builds and tail latency.** Compare archive lookup and
+   first layout on each Python version, including mixed interpreter
+   deployments. Repeat on macOS and Windows with equivalent terminal
+   checks before generalizing the Linux results. Track p90, maxima,
+   no-op polls, cancellations and failed sessions along with medians.
 
 ### December 29, 2026 performance and verification
 

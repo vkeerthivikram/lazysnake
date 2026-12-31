@@ -381,7 +381,11 @@ before confirming. A full checkpoint records the resulting repository state agai
 under the writer lock. Undo and redo refuse a changed HEAD, tree, stash, ref set
 or operation state and check for ignored paths that a reset could overwrite.
 The index comparison also checks skip-worktree, assume-unchanged and
-intent-to-add entries. A listing over 16 MiB requires an exact index match.
+intent-to-add entries. Full checkpoints normally require an exact index
+match if the index listing exceeds 32 MiB. For fallback staging, LazySnake
+must also compare entries outside the selection. If that listing exceeds
+32 MiB, it blocks staging before the write or blocks undo after the write.
+Other changes outside the selection during fallback staging also block undo.
 Full checkpoints also hash regular working files without clean filters so
 later changes to line endings are visible. A path listing or digest list
 over 32 MiB blocks capture. These hashes guard later edits. The stored
@@ -467,6 +471,10 @@ lock cleanup outside the timing window. Use `--untracked-lines 100000`
 to switch between a one-line untracked file and a large one. Add
 `--untracked-tabs` to use five tab-separated columns.
 Add `--navigation` to time `j` and `k` until the new diff reaches the terminal.
+Use `--immediate --reps 1` to send the first key when the initial changed
+line appears. Use `--dirty-files 80` to time staging one file among 80 edits
+and showing the next file's changed line. See the [paired measurements
+and limits](docs/parity.md#comparing-speed).
 Use `--long-diff` with either benchmark to exercise an 81-line insertion.
 
 - [Git operations and parsers](src/lazysnake/git) handle repository data and snapshots.

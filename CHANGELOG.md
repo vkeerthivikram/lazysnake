@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Build one portable archive with bytecode for CPython 3.11 through 3.14
+  using `scripts/build_zipapp.py --all-pythons`. The default build still
+  needs only the interpreter used for packaging.
 - Review atomic pushes for stacked branches and fast-forward inactive branches
   after pulling. Configure main branches excluded from the stack.
 - Build a custom patch from historical lines or hunks, including additions
@@ -62,6 +65,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Refuse a stale stage or unstage after HEAD moves, including branch
+  switches that leave the index unchanged. Handle a tag named `HEAD`.
+- Protect later file edits and unrelated index changes during fallback
+  staging. Block undo when a full checkpoint cannot safely restore them.
+- Ignore a delayed mouse click on a removed row or a row that now
+  represents a different file.
 - Finish cancelling background work before the terminal closes. A late
   preview no longer tries to move focus after its screen has closed.
 - Keep a slow preview running across unchanged status polls. A new
@@ -88,6 +97,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Reuse unchanged file rows during refresh and repaint only the affected
+  diff rows when possible.
+- Read untracked previews in bounded chunks while counting all lines.
+  Load the portable stylesheet directly through the package loader.
 - Reuse file rows when paging through a flat list and keep the scrollbar
   width steady across pages. Filtering to a short list frees that space.
 - Share a pending preview across rapid cursor moves. Commands and marked
